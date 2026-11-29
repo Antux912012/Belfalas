@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.belfalas.Belfalas</id>
+  <name>Belfalas</name>
+  <summary>Create visual, Markdown, and LaTeX Beamer presentations</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.belfalas">
+    <name>Belfalas Contributors</name>
+  </developer>
+  <launchable type="desktop-id">io.github.belfalas.Belfalas.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+  <url type="homepage">https://github.com/belfalas/belfalas</url>
+  <description>
+    <p>
+      Belfalas is a native GTK4 and Libadwaita presentation studio supporting
+      three authoring engines: a direct-manipulation visual canvas, a Markdown
+      and CSS deck engine, and a built-in LaTeX Beamer engine with offline PDF
+      caching.
+    </p>
+    <p>
+      Belfalas includes curated themes, aspect-aware slide layouts, live WCAG
+      contrast checking, progressive slide builds, a dual-monitor presenter
+      cockpit, and legacy .spice presentation import.
+    </p>
+  </description>
+  <provides>
+    <mediatype>application/vnd.belfalas.presentation</mediatype>
+    <mediatype>application/x-spiceup</mediatype>
+  </provides>
+  <releases>
+    <release version="1.0.0" date="2026-11-29">
+      <description>
+        <p>Initial release of Belfalas presentation studio.</p>
+      </description>
+    </release>
+  </releases>
+</component>

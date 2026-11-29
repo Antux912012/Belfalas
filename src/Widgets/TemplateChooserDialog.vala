@@ -1,0 +1,278 @@
+/* Copyright (c) 2026 Belfalas Contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+
+using Belfalas.Models;
+using Belfalas.Services;
+
+namespace Belfalas.Widgets {
+
+    public class TemplateChooserDialog : Adw.Dialog {
+        public signal void template_chosen (
+            EngineKind engine,
+            ThemePreset theme,
+            AspectRatio aspect_ratio,
+            string template_id
+        );
+
+        private Adw.ViewStack engine_stack;
+        private Adw.ComboRow aspect_row;
+        private Adw.ComboRow web_template_row;
+        private Adw.ComboRow beamer_template_row;
+
+        private string selected_theme_id = "obsidian-studio";
+        private Gee.ArrayList<Gtk.ToggleButton> theme_buttons = new Gee.ArrayList<Gtk.ToggleButton> ();
+
+        private const AspectRatio[] ASPECT_OPTIONS = {
+            AspectRatio.RATIO_16_9,
+            AspectRatio.RATIO_4_3,
+            AspectRatio.RATIO_16_10,
+            AspectRatio.RATIO_3_2,
+            AspectRatio.RATIO_5_4
+        };
+
+        private const string[] WEB_TEMPLATES = {
+            "obsidian-studio",
+            "clean-swiss",
+            "warm-monograph",
+            "technical-mono"
+        };
+
+        private const string[] WEB_TEMPLATE_LABELS = {
+            "Obsidian Studio",
+            "Clean Swiss",
+            "Warm Monograph",
+            "Technical Mono"
+        };
+
+        private const string[] BEAMER_TEMPLATES = {
+            "clean-academic",
+            "classic-madrid",
+            "dark-technical"
+        };
+
+        private const string[] BEAMER_TEMPLATE_LABELS = {
+            "Clean Academic",
+            "Classic Madrid",
+            "Dark Technical"
+        };
+
+        public TemplateChooserDialog () {
+            Object (
+                title: "New Presentation",
+                content_width: 680,
+                content_height: 540
+            );
+        }
+
+        construct {
+            var toolbar_view = new Adw.ToolbarView ();
+
+            var header = new Adw.HeaderBar ();
+            var switcher = new Adw.ViewSwitcher ();
+            switcher.policy = Adw.ViewSwitcherPolicy.WIDE;
+            header.title_widget = switcher;
+
+            var cancel_btn = new Gtk.Button.with_label ("Cancel");
+            cancel_btn.clicked.connect (() => close ());
+            header.pack_start (cancel_btn);
+
+            var create_btn = new Gtk.Button.with_label ("Create");
+            create_btn.add_css_class ("suggested-action");
+            create_btn.clicked.connect (on_create_clicked);
+            header.pack_end (create_btn);
+
+            toolbar_view.add_top_bar (header);
+
+            var root = new Gtk.Box (Gtk.Orientation.VERTICAL, 16);
+            root.margin_top = 16;
+            root.margin_bottom = 16;
+            root.margin_start = 16;
+            root.margin_end = 16;
+
+            engine_stack = new Adw.ViewStack ();
+            switcher.stack = engine_stack;
+
+            engine_stack.add_titled_with_icon (
+                build_engine_description ("Design slides directly with text, shapes, and images."),
+                "canvas",
+                "Visual Canvas",
+                "applications-graphics-symbolic"
+            );
+            engine_stack.add_titled_with_icon (
+                build_web_options (),
+                "web",
+                "Markdown & CSS",
+                "text-x-generic-symbolic"
+            );
+            engine_stack.add_titled_with_icon (
+                build_beamer_options (),
+                "beamer",
+                "LaTeX Beamer",
+                "x-office-document-symbolic"
+            );
+
+            root.append (engine_stack);
+
+            // Aspect Ratio selector
+            var options_group = new Adw.PreferencesGroup ();
+            aspect_row = new Adw.ComboRow ();
+            aspect_row.title = "Aspect Ratio";
+            var ar_model = new Gtk.StringList (null);
+            foreach (var ar in ASPECT_OPTIONS) {
+                ar_model.append (ar.display_name ());
+            }
+            aspect_row.model = ar_model;
+            aspect_row.selected = 0; // 16:9
+            options_group.add (aspect_row);
+            root.append (options_group);
+
+            // 6 built-in ThemePreset cards
+            var theme_label = new Gtk.Label ("Theme Preset");
+            theme_label.add_css_class ("heading");
+            theme_label.xalign = 0.0f;
+            root.append (theme_label);
+
+            var scrolled = new Gtk.ScrolledWindow ();
+            scrolled.vexpand = true;
+            scrolled.hscrollbar_policy = Gtk.PolicyType.NEVER;
+
+            var flow = new Gtk.FlowBox ();
+            flow.selection_mode = Gtk.SelectionMode.NONE;
+            flow.min_children_per_line = 2;
+            flow.max_children_per_line = 3;
+            flow.row_spacing = 10;
+            flow.column_spacing = 10;
+            flow.homogeneous = true;
+
+            Gtk.ToggleButton? group_leader = null;
+            foreach (var preset in ThemePreset.get_all ()) {
+                var card_btn = new Gtk.ToggleButton ();
+                card_btn.add_css_class ("card");
+                card_btn.add_css_class ("belfalas-template-card");
+                if (group_leader == null) {
+                    group_leader = card_btn;
+                } else {
+                    card_btn.set_group (group_leader);
+                }
+                if (preset.id == selected_theme_id) {
+                    card_btn.active = true;
+                }
+
+                var vbox = new Gtk.Box (Gtk.Orientation.VERTICAL, 8);
+                var preview = new Gtk.DrawingArea ();
+                preview.set_content_height (68);
+                ThemePreset p_ref = preset;
+                preview.set_draw_func ((area, cr, w, h) => {
+                    draw_theme_preview (cr, w, h, p_ref);
+                });
+                vbox.append (preview);
+
+                var name_lbl = new Gtk.Label (preset.name);
+                name_lbl.add_css_class ("heading");
+                name_lbl.xalign = 0.0f;
+                name_lbl.ellipsize = Pango.EllipsizeMode.END;
+                vbox.append (name_lbl);
+
+                card_btn.child = vbox;
+                string pid = preset.id;
+                card_btn.toggled.connect (() => {
+                    if (card_btn.active) {
+                        selected_theme_id = pid;
+                    }
+                });
+                theme_buttons.add (card_btn);
+                flow.append (card_btn);
+            }
+
+            scrolled.child = flow;
+            root.append (scrolled);
+
+            toolbar_view.content = root;
+            this.child = toolbar_view;
+        }
+
+        private Gtk.Widget build_engine_description (string text) {
+            var lbl = new Gtk.Label (text);
+            lbl.add_css_class ("dim-label");
+            lbl.xalign = 0.0f;
+            lbl.wrap = true;
+            return lbl;
+        }
+
+        private Gtk.Widget build_web_options () {
+            var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 8);
+            box.append (build_engine_description ("Write slides in Markdown with live CSS styling."));
+
+            var grp = new Adw.PreferencesGroup ();
+            web_template_row = new Adw.ComboRow ();
+            web_template_row.title = "Layout Template";
+            web_template_row.model = new Gtk.StringList (WEB_TEMPLATE_LABELS);
+            web_template_row.selected = 0;
+            grp.add (web_template_row);
+            box.append (grp);
+            return box;
+        }
+
+        private Gtk.Widget build_beamer_options () {
+            var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 8);
+            box.append (build_engine_description ("Author academic and technical decks in LaTeX Beamer."));
+
+            var grp = new Adw.PreferencesGroup ();
+            beamer_template_row = new Adw.ComboRow ();
+            beamer_template_row.title = "Document Template";
+            beamer_template_row.model = new Gtk.StringList (BEAMER_TEMPLATE_LABELS);
+            beamer_template_row.selected = 0;
+            grp.add (beamer_template_row);
+            box.append (grp);
+            return box;
+        }
+
+        private void draw_theme_preview (Cairo.Context cr, int w, int h, ThemePreset preset) {
+            Gdk.RGBA bg, surface, accent, fg;
+            if (!Utils.parse_rgba (preset.bg, out bg)) bg = { 0.1f, 0.1f, 0.1f, 1.0f };
+            if (!Utils.parse_rgba (preset.surface, out surface)) surface = { 0.2f, 0.2f, 0.2f, 1.0f };
+            if (!Utils.parse_rgba (preset.accent, out accent)) accent = { 0.2f, 0.5f, 0.9f, 1.0f };
+            if (!Utils.parse_rgba (preset.fg, out fg)) fg = { 1.0f, 1.0f, 1.0f, 1.0f };
+
+            Gdk.cairo_set_source_rgba (cr, bg);
+            cr.rectangle (0, 0, w, h);
+            cr.fill ();
+
+            Gdk.cairo_set_source_rgba (cr, surface);
+            cr.rectangle (10, 12, w - 20, h - 24);
+            cr.fill ();
+
+            Gdk.cairo_set_source_rgba (cr, accent);
+            cr.rectangle (18, 20, 28, 4);
+            cr.fill ();
+
+            Gdk.cairo_set_source_rgba (cr, fg);
+            cr.rectangle (18, 30, (w - 36) * 0.7, 6);
+            cr.fill ();
+            cr.rectangle (18, 42, (w - 36) * 0.45, 4);
+            cr.fill ();
+        }
+
+        private void on_create_clicked () {
+            string? page_name = engine_stack.visible_child_name;
+            EngineKind engine = EngineKind.CANVAS;
+            string template_id = "canvas";
+            if (page_name == "web") {
+                engine = EngineKind.WEB_MARKDOWN;
+                uint idx = web_template_row.selected;
+                template_id = (idx < WEB_TEMPLATES.length) ? WEB_TEMPLATES[idx] : WEB_TEMPLATES[0];
+            } else if (page_name == "beamer") {
+                engine = EngineKind.LATEX_BEAMER;
+                uint idx = beamer_template_row.selected;
+                template_id = (idx < BEAMER_TEMPLATES.length) ? BEAMER_TEMPLATES[idx] : BEAMER_TEMPLATES[0];
+            }
+
+            uint ar_idx = aspect_row.selected;
+            AspectRatio ar = (ar_idx < ASPECT_OPTIONS.length) ? ASPECT_OPTIONS[ar_idx] : AspectRatio.RATIO_16_9;
+            ThemePreset preset = ThemePreset.get_by_id (selected_theme_id);
+
+            template_chosen (engine, preset, ar, template_id);
+            close ();
+        }
+    }
+}

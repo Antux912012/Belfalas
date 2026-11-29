@@ -1,0 +1,42 @@
+Source: belfalas
+Section: editors
+Priority: optional
+Maintainer: Belfalas Contributors <belfalas@users.noreply.github.com>
+Build-Depends:
+ debhelper-compat (= 14),
+ gettext,
+ libadwaita-1-dev (>= 1.8),
+ libarchive-dev,
+ libcairo2-dev,
+ libcmark-gfm-dev,
+ libcmark-gfm-extensions-dev,
+ libgee-0.8-dev,
+ libglib2.0-dev (>= 2.76),
+ libgtk-4-dev (>= 4.14),
+ libgtksourceview-5-dev,
+ libjson-glib-dev,
+ libpango1.0-dev,
+ libpoppler-glib-dev,
+ libwebkitgtk-6.0-dev,
+ meson (>= 0.59.0),
+ ninja-build,
+ pkgconf,
+ valac,
+Standards-Version: 4.7.0
+Homepage: https://github.com/antonio/Belfalas
+Rules-Requires-Root: no
+
+Package: belfalas
+Architecture: any
+Depends:
+ ${misc:Depends},
+ ${shlibs:Depends},
+Recommends:
+ texlive-fonts-recommended,
+ texlive-latex-base,
+ texlive-latex-recommended,
+ texlive-pictures,
+Description: Modern presentation editor for GNOME
+ Belfalas is a fast, native GTK4 and Libadwaita presentation editor
+ supporting visual slide decks, Markdown-driven Reveal.js web decks,
+ and LaTeX Beamer PDF decks in a unified .belfalas archive format.

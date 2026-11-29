@@ -1,0 +1,374 @@
+/* Copyright (c) 2026 Belfalas Contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+
+using Belfalas.Models;
+using Belfalas.Services;
+using Belfalas.Engines.Web;
+
+namespace Belfalas.Engines.Beamer {
+
+    public class BeamerStudioView : Gtk.Box {
+        private Gtk.Paned paned;
+        private Adw.Banner missing_tex_banner;
+        private Adw.Banner untrusted_banner;
+        private Adw.Banner error_banner;
+        private Gtk.Button compile_btn;
+        private Gtk.MenuButton insert_btn;
+        private Gtk.Popover insert_popover;
+
+        private GtkSource.Buffer tex_buffer;
+        private GtkSource.View tex_view;
+        private Gtk.ScrolledWindow diag_scroller;
+        private Gtk.ListBox diag_list;
+
+        private BeamerPreviewView preview_view;
+        private BeamerCompiler compiler;
+        private SourceBufferUndoContext undo_context;
+        private Presentation? presentation = null;
+        private GLib.Cancellable? compile_cancellable = null;
+        private uint auto_compile_timeout_id = 0;
+        private bool loading_buffer = false;
+
+        public signal void deck_modified ();
+        public signal void compiled_pdf_updated ();
+
+        public BeamerStudioView () {
+            Object (orientation: Gtk.Orientation.VERTICAL, spacing: 0);
+        }
+
+        construct {
+            hexpand = true;
+            vexpand = true;
+
+            compiler = new BeamerCompiler ();
+            undo_context = new SourceBufferUndoContext ();
+
+            paned = new Gtk.Paned (Gtk.Orientation.HORIZONTAL);
+            paned.hexpand = true;
+            paned.vexpand = true;
+            paned.wide_handle = true;
+            paned.position = 500;
+            append (paned);
+
+            // Left pane
+            var left_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
+            left_box.hexpand = true;
+            left_box.vexpand = true;
+
+            missing_tex_banner = new Adw.Banner (
+                BeamerCompiler.is_flatpak ()
+                    ? "LaTeX (pdflatex) not found. Install the TeX Live Flatpak extension to compile Beamer decks."
+                    : "LaTeX (pdflatex) not found in PATH. Install texlive-latex-base to compile Beamer decks."
+            );
+            missing_tex_banner.revealed = (BeamerCompiler.find_pdflatex () == null);
+            left_box.append (missing_tex_banner);
+
+            untrusted_banner = new Adw.Banner ("External Beamer deck — auto-compile disabled for safety.");
+            untrusted_banner.button_label = "Compile";
+            untrusted_banner.button_clicked.connect (() => {
+                if (presentation != null && presentation.beamer_deck != null) {
+                    presentation.beamer_deck.trusted_for_autocompile = true;
+                    untrusted_banner.revealed = false;
+                    compile_now ();
+                }
+            });
+            left_box.append (untrusted_banner);
+
+            error_banner = new Adw.Banner ("");
+            error_banner.revealed = false;
+            left_box.append (error_banner);
+
+            // Toolbar
+            var toolbar = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
+            toolbar.margin_start = 8;
+            toolbar.margin_end = 8;
+            toolbar.margin_top = 6;
+            toolbar.margin_bottom = 6;
+
+            insert_btn = new Gtk.MenuButton ();
+            insert_btn.label = "+ Insert";
+            insert_btn.add_css_class ("flat");
+            build_insert_popover ();
+            insert_btn.popover = insert_popover;
+
+            compile_btn = new Gtk.Button.with_label ("Compile");
+            compile_btn.add_css_class ("suggested-action");
+            compile_btn.hexpand = true;
+            compile_btn.halign = Gtk.Align.END;
+            compile_btn.clicked.connect (() => {
+                if (presentation != null && presentation.beamer_deck != null) {
+                    presentation.beamer_deck.trusted_for_autocompile = true;
+                    untrusted_banner.revealed = false;
+                }
+                compile_now ();
+            });
+
+            toolbar.append (insert_btn);
+            toolbar.append (compile_btn);
+            left_box.append (toolbar);
+            left_box.append (new Gtk.Separator (Gtk.Orientation.HORIZONTAL));
+
+            // Source editor
+            var lang_mgr = GtkSource.LanguageManager.get_default ();
+            tex_buffer = new GtkSource.Buffer.with_language (lang_mgr.get_language ("latex"));
+            undo_context.buffer = tex_buffer;
+
+            tex_view = new GtkSource.View.with_buffer (tex_buffer);
+            tex_view.show_line_numbers = true;
+            tex_view.tab_width = 2;
+            tex_view.insert_spaces_instead_of_tabs = true;
+            tex_view.auto_indent = true;
+            tex_view.monospace = true;
+            tex_view.wrap_mode = Gtk.WrapMode.WORD_CHAR;
+            tex_view.top_margin = 10;
+            tex_view.bottom_margin = 10;
+            tex_view.left_margin = 10;
+            tex_view.right_margin = 10;
+
+            var scroller = new Gtk.ScrolledWindow ();
+            scroller.hexpand = true;
+            scroller.vexpand = true;
+            scroller.set_child (tex_view);
+            left_box.append (scroller);
+
+            // Diagnostics list
+            diag_list = new Gtk.ListBox ();
+            diag_list.selection_mode = Gtk.SelectionMode.NONE;
+            diag_list.add_css_class ("boxed-list");
+            diag_list.row_activated.connect ((row) => {
+                int line = row.get_data<int> ("diag-line");
+                if (line > 0) {
+                    jump_to_line (line);
+                }
+            });
+
+            diag_scroller = new Gtk.ScrolledWindow ();
+            diag_scroller.set_policy (Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC);
+            diag_scroller.max_content_height = 140;
+            diag_scroller.propagate_natural_height = true;
+            diag_scroller.visible = false;
+            diag_scroller.set_child (diag_list);
+            left_box.append (diag_scroller);
+
+            paned.start_child = left_box;
+
+            // Right pane: PDF preview
+            preview_view = new BeamerPreviewView ();
+            paned.end_child = preview_view;
+
+            // Sync scheme with Adw.StyleManager.dark
+            var style_mgr = Adw.StyleManager.get_default ();
+            apply_color_scheme (style_mgr.dark);
+            style_mgr.notify["dark"].connect (() => {
+                apply_color_scheme (style_mgr.dark);
+            });
+
+            tex_buffer.changed.connect (() => {
+                on_buffer_changed ();
+            });
+        }
+
+        private void build_insert_popover () {
+            insert_popover = new Gtk.Popover ();
+            var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 2);
+            box.margin_top = 4;
+            box.margin_bottom = 4;
+            box.margin_start = 4;
+            box.margin_end = 4;
+
+            add_snippet_button (box, "Frame",
+                "\n\\begin{frame}{Slide Title}\n  \\begin{itemize}\n    \\item First point\n    \\item Second point\n  \\end{itemize}\n\\end{frame}\n");
+            add_snippet_button (box, "Two Columns",
+                "\n\\begin{columns}[T]\n  \\begin{column}{0.48\\textwidth}\n    Left column\n  \\end{column}\n  \\begin{column}{0.48\\textwidth}\n    Right column\n  \\end{column}\n\\end{columns}\n");
+            add_snippet_button (box, "Alert Block",
+                "\n\\begin{alertblock}{Important}\n  Key takeaway here.\n\\end{alertblock}\n");
+            add_snippet_button (box, "Equation",
+                "\n\\begin{equation}\n  E = mc^2\n\\end{equation}\n");
+            add_snippet_button (box, "Figure",
+                "\n\\begin{figure}\n  \\centering\n  \\includegraphics[width=0.8\\textwidth]{assets/image.png}\n  \\caption{Caption}\n\\end{figure}\n");
+            add_snippet_button (box, "Pause", "\\pause\n");
+
+            insert_popover.set_child (box);
+        }
+
+        private void add_snippet_button (Gtk.Box box, string label, string snippet) {
+            var btn = new Gtk.Button.with_label (label);
+            btn.add_css_class ("flat");
+            btn.halign = Gtk.Align.FILL;
+            btn.clicked.connect (() => {
+                insert_popover.popdown ();
+                tex_buffer.insert_at_cursor (snippet, -1);
+                tex_view.grab_focus ();
+            });
+            box.append (btn);
+        }
+
+        private void apply_color_scheme (bool dark) {
+            var scheme_mgr = GtkSource.StyleSchemeManager.get_default ();
+            var scheme = scheme_mgr.get_scheme (dark ? "Adwaita-dark" : "Adwaita");
+            if (scheme == null) {
+                scheme = scheme_mgr.get_scheme (dark ? "oblivion" : "classic");
+            }
+            if (scheme != null) {
+                tex_buffer.style_scheme = scheme;
+            }
+        }
+
+        public void set_presentation (Presentation? pres) {
+            this.presentation = pres;
+            cancel_pending_compile ();
+            clear_diagnostics ();
+            error_banner.revealed = false;
+
+            loading_buffer = true;
+            if (pres != null) {
+                if (pres.beamer_deck == null) {
+                    pres.beamer_deck = new BeamerDeckModel ();
+                }
+                tex_buffer.begin_irreversible_action ();
+                tex_buffer.text = pres.beamer_deck.tex_source;
+                tex_buffer.end_irreversible_action ();
+
+                untrusted_banner.revealed = !pres.beamer_deck.trusted_for_autocompile;
+                preview_view.load_pdf_bytes (pres.beamer_deck.cached_pdf_bytes);
+                preview_view.show_page (pres.current_slide_index);
+            } else {
+                tex_buffer.text = "";
+                untrusted_banner.revealed = false;
+                preview_view.load_pdf_bytes (null);
+            }
+            loading_buffer = false;
+        }
+
+        public IUndoContext get_undo_context () {
+            return undo_context;
+        }
+
+        public BeamerPreviewView get_preview_view () {
+            return preview_view;
+        }
+
+        public void show_page (int idx) {
+            preview_view.show_page (idx);
+        }
+
+        public void compile_now () {
+            if (presentation == null || presentation.beamer_deck == null) return;
+            if (BeamerCompiler.find_pdflatex () == null) {
+                missing_tex_banner.revealed = true;
+                return;
+            }
+            missing_tex_banner.revealed = false;
+
+            if (compile_cancellable != null) {
+                compile_cancellable.cancel ();
+            }
+            compile_cancellable = new GLib.Cancellable ();
+            var cancellable = compile_cancellable;
+            compile_btn.sensitive = false;
+
+            compiler.compile_async.begin (presentation, cancellable, (obj, res) => {
+                var result = compiler.compile_async.end (res);
+                if (cancellable.is_cancelled ()) return;
+
+                compile_btn.sensitive = true;
+                update_diagnostics (result.diagnostics);
+
+                if (result.success && result.pdf_bytes != null) {
+                    error_banner.revealed = false;
+                    presentation.beamer_deck.cached_pdf_bytes = result.pdf_bytes;
+                    preview_view.load_pdf_bytes (result.pdf_bytes);
+                    compiled_pdf_updated ();
+                } else {
+                    error_banner.title = result.error_summary;
+                    error_banner.revealed = true;
+                }
+            });
+        }
+
+        private void on_buffer_changed () {
+            if (loading_buffer || presentation == null || presentation.beamer_deck == null) return;
+            presentation.beamer_deck.tex_source = tex_buffer.text;
+            deck_modified ();
+
+            if (!presentation.beamer_deck.trusted_for_autocompile) return;
+            if (!Belfalas.Services.Settings.get_default ().beamer_auto_compile) return;
+
+            if (auto_compile_timeout_id != 0) {
+                GLib.Source.remove (auto_compile_timeout_id);
+            }
+            auto_compile_timeout_id = GLib.Timeout.add (700, () => {
+                auto_compile_timeout_id = 0;
+                compile_now ();
+                return GLib.Source.REMOVE;
+            });
+        }
+
+        private void clear_diagnostics () {
+            unowned Gtk.Widget? child = diag_list.get_first_child ();
+            while (child != null) {
+                unowned Gtk.Widget? next = child.get_next_sibling ();
+                diag_list.remove (child);
+                child = next;
+            }
+            diag_scroller.visible = false;
+        }
+
+        private void update_diagnostics (Gee.ArrayList<CompileDiagnostic> diagnostics) {
+            clear_diagnostics ();
+            if (diagnostics.size == 0) return;
+
+            foreach (var d in diagnostics) {
+                var row = new Gtk.ListBoxRow ();
+                row.set_data<int> ("diag-line", d.line);
+
+                var hbox = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
+                hbox.margin_top = 4;
+                hbox.margin_bottom = 4;
+                hbox.margin_start = 8;
+                hbox.margin_end = 8;
+
+                string badge_text = (d.severity == DiagnosticSeverity.ERROR) ? "ERROR" : "WARN";
+                var badge = new Gtk.Label (badge_text);
+                badge.add_css_class (d.severity == DiagnosticSeverity.ERROR ? "error" : "warning");
+
+                string loc = (d.line > 0) ? "%s:%d".printf (d.file, d.line) : d.file;
+                var msg_lbl = new Gtk.Label ("%s — %s".printf (loc, d.message));
+                msg_lbl.xalign = 0.0f;
+                msg_lbl.ellipsize = Pango.EllipsizeMode.END;
+                msg_lbl.hexpand = true;
+
+                hbox.append (badge);
+                hbox.append (msg_lbl);
+                row.set_child (hbox);
+                diag_list.append (row);
+            }
+            diag_scroller.visible = true;
+        }
+
+        private void jump_to_line (int line) {
+            Gtk.TextIter iter;
+            tex_buffer.get_iter_at_line (out iter, (line - 1).clamp (0, tex_buffer.get_line_count () - 1));
+            tex_buffer.place_cursor (iter);
+            tex_view.scroll_to_iter (iter, 0.2, true, 0.0, 0.5);
+            tex_view.grab_focus ();
+        }
+
+        private void cancel_pending_compile () {
+            if (auto_compile_timeout_id != 0) {
+                GLib.Source.remove (auto_compile_timeout_id);
+                auto_compile_timeout_id = 0;
+            }
+            if (compile_cancellable != null) {
+                compile_cancellable.cancel ();
+                compile_cancellable = null;
+            }
+        }
+
+        public override void dispose () {
+            cancel_pending_compile ();
+            compiler.cleanup ();
+            base.dispose ();
+        }
+    }
+}

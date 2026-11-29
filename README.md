@@ -1,0 +1,52 @@
+# Belfalas
+
+<p align="center">
+  <img src="data/icons/io.github.belfalas.Belfalas.svg" width="128" height="128" alt="Belfalas icon"/>
+</p>
+
+**Belfalas** is a modern **GTK 4 / Libadwaita / Vala** presentation studio for GNU/Linux — the successor to Felipe Escoto's [Spice-Up](https://github.com/Philip-Scott/Spice-up), rebuilt from the ground up for Wayland, Flatpak, and modern hardware (tuned to stay fast from Intel 4th-gen Haswell iGPUs upward).
+
+## Features
+
+- **Three Authoring Engines in One App:**
+  - **Visual Canvas:** Direct-manipulation slide editor with 6 built-in themes, 6 aspect-aware slide layouts, rounded/cropped images (`Contain` / `Cover` + `Shift` aspect lock), magnetic alignment snap guides, live **WCAG projector contrast auditing**, progressive element build-ins (`build_step`), and deterministic Cairo vector-PDF export.
+  - **Markdown + HTML/CSS Templates:** Live split-pane editor (`GtkSourceView 5`) with `cmark-gfm` (tables, task lists, strikethrough, fenced code), 4 built-in CSS templates, a visual Inspector theme customizer (no brittle regex edits), and CSP-hardened ephemeral `WebKitGTK 6.0` preview + standalone HTML5 & PDF export.
+  - **Built-in LaTeX Beamer:** Single-file `main.tex` authoring with `[+ Insert]` snippets, Inspector-managed `belfalas-theme.tex`, sandboxed `pdflatex` compilation (`openin_any=p`, `openout_any=p`, `-no-shell-escape`, `prlimit` caps), clickable log diagnostics, HiDPI `Poppler-GLib` rendering, and embedded `cached.pdf` so Beamer `.belfalas` decks present offline even without TeX Live installed.
+- **Pro Presenter Cockpit:** Multi-monitor `AudienceWindow` + `PresenterWindow` with Current/Next previews, zoomable speaker notes, elapsed `HH:MM:SS` timer + wall clock, `B`/`W` blackout/whiteout, `G` slide jump, and normalized laser pointer (`L`).
+- **Spice-Up Compatibility:** Lossless import of legacy `.spice` presentations into the hardened `.belfalas` ZIP archive format (`libarchive`).
+
+## Building from Source (Meson)
+
+Using the included Podman environment (`/home/antonio/Projects/debian-vala-builder/`):
+
+```bash
+PROJECT_DIR=/home/antonio/Projects/Belfalas /home/antonio/Projects/debian-vala-builder/run.sh bash -c '
+  meson setup build &&
+  ninja -C build &&
+  meson test -C build --print-errorlogs
+'
+```
+
+### Dependencies
+
+- `gtk4` (>= 4.14), `libadwaita-1` (>= 1.8), `valac` (>= 0.56)
+- `gtksourceview-5`, `webkitgtk-6.0`, `poppler-glib`
+- `libcmark-gfm`, `libcmark-gfm-extensions`, `libarchive`, `json-glib-1.0`, `gee-0.8`
+- Optional runtime for LaTeX Beamer compilation: `texlive-latex-base`, `texlive-latex-recommended`, `texlive-pictures`, `texlive-fonts-recommended`
+
+## Packaging
+
+- **Debian `.deb`:**
+  ```bash
+  dpkg-buildpackage -us -uc -b
+  ```
+- **Flatpak (Flathub-compliant):**
+  ```bash
+  flatpak-builder --user --disable-rofiles-fuse --force-clean --repo=repo build-flatpak io.github.belfalas.Belfalas.yml
+  ```
+
+## License & Credits
+
+- **Belfalas** is licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** — see [COPYING](COPYING).
+- Based on concepts and `.spice` format compatibility from **Spice-Up** (© 2016–2021 Felipe Escoto).
+- Background pattern PNGs in `data/patterns/` are from SubtlePatterns.com under `CC-BY-SA-3.0` — see [data/patterns/LISENCE.txt](data/patterns/LISENCE.txt).

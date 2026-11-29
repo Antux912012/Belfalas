@@ -1,0 +1,4 @@
+data/io.github.belfalas.Belfalas.desktop.in
+data/io.github.belfalas.Belfalas.metainfo.xml.in
+src/Application.vala
+src/Window.vala

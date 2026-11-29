@@ -1,0 +1,93 @@
+# Copyright (c) 2026 Belfalas Contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+id: io.github.belfalas.Belfalas
+runtime: org.gnome.Platform
+runtime-version: '50'
+sdk: org.gnome.Sdk
+command: io.github.belfalas.Belfalas
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+
+add-extensions:
+  io.github.belfalas.Belfalas.Extension.TeXLive:
+    directory: texlive
+    version: '25.08'
+    no-autodownload: true
+    autodelete: false
+
+cleanup-commands:
+  - mkdir -p /app/texlive
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/pkgconfig
+  - /share/aclocal
+  - /man
+  - /share/man
+  - /share/gtk-doc
+  - '*.la'
+  - '*.a'
+
+modules:
+  - name: libgee
+    config-opts:
+      - --enable-introspection=no
+    cleanup:
+      - /share/vala
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/libgee/0.20/libgee-0.20.8.tar.xz
+        sha256: 189815ac183d128c256744b769037705204b24212650016143065848d2948a20
+
+  - name: gtksourceview-5
+    buildsystem: meson
+    config-opts:
+      - -Ddocumentation=false
+      - -Dintrospection=disabled
+      - -Dvapi=true
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/gtksourceview/5.16/gtksourceview-5.16.0.tar.xz
+        sha256: 65341f01993757435f0b3a80147f951f33144a0b8291409e33b982d0b4437412
+
+  - name: cmark-gfm
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMARK_TESTS=OFF
+      - -DCMARK_STATIC=OFF
+    sources:
+      - type: archive
+        url: https://github.com/github/cmark-gfm/archive/refs/tags/0.29.0.gfm.13.tar.gz
+        sha256: 02c1f74bc055de5a0f0be7a9ab8680a60917e6ef9c8e61e12689050096a1c80d
+
+  - name: poppler
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DENABLE_GLIB=ON
+      - -DENABLE_GOBJECT_INTROSPECTION=ON
+      - -DENABLE_QT5=OFF
+      - -DENABLE_QT6=OFF
+      - -DENABLE_CPP=OFF
+      - -DENABLE_UTILS=OFF
+      - -DENABLE_BOOST=OFF
+      - -DENABLE_GPGME=OFF
+      - -DENABLE_NSS3=OFF
+      - -DENABLE_LCMS=OFF
+      - -DENABLE_LIBOPENJPEG=none
+      - -DENABLE_LIBCURL=OFF
+    sources:
+      - type: archive
+        url: https://poppler.freedesktop.org/poppler-25.04.0.tar.xz
+        sha256: 0000000000000000000000000000000000000000000000000000000000000000
+
+  - name: belfalas
+    buildsystem: meson
+    sources:
+      - type: dir
+        path: .

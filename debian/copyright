@@ -1,0 +1,69 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: belfalas
+Upstream-Contact: Belfalas Contributors <belfalas@users.noreply.github.com>
+Source: https://github.com/antonio/Belfalas
+
+Files: *
+Copyright: 2026 Belfalas Contributors
+License: GPL-3.0-or-later
+
+Files:
+ src/Models/AspectRatio.vala
+ src/Models/Gradient.vala
+ src/Models/ThemePreset.vala
+ src/Models/SlideLayoutPreset.vala
+ src/Services/SpiceImporter.vala
+Copyright:
+ 2026 Belfalas Contributors
+ 2016-2021 Felipe Escoto and Spice-Up Contributors
+License: GPL-3.0-or-later or GPL-2.0-or-later
+Comment:
+ Clean-room GTK4/Vala reimplementation incorporating design concepts,
+ layout presets, and .spice import compatibility derived from Spice-Up.
+
+Files: data/patterns/*
+Copyright:
+ Gre3g (http://gre3g.livejournal.com/)
+ Atoe Mo (http://www.atlemo.com/)
+ Alexx Tapein (http://www.tapein.com/)
+ Konstantin Ivanov (http://twitter.com/phenix_h_k)
+ Waseem Dahman (http://twitter.com/dwaseem)
+ Alex Parker (http://twitter.com/misterparker)
+ Haris Sumic
+ Lasma (http://www.oddfur.com/)
+License: CC-BY-SA-3.0
+Comment: Background patterns from subtlepatterns.com (see data/patterns/LISENCE.txt).
+
+License: GPL-3.0-or-later
+ This program is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+ .
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+ .
+ On Debian systems, the complete text of the GNU General Public License
+ version 3 can be found in "/usr/share/common-licenses/GPL-3".
+
+License: GPL-2.0-or-later
+ This program is free software; you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation; either version 2 of the License, or
+ (at your option) any later version.
+ .
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+ .
+ On Debian systems, the complete text of the GNU General Public License
+ version 2 can be found in "/usr/share/common-licenses/GPL-2".
+
+License: CC-BY-SA-3.0
+ This work is licensed under the Creative Commons Attribution-ShareAlike 3.0
+ Unported License. To view a copy of this license, visit
+ http://creativecommons.org/licenses/by-sa/3.0/ or send a letter to
+ Creative Commons, PO Box 1866, Mountain View, CA 94042, USA.

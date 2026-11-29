@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/io/github/belfalas/Belfalas">
+    <file>style.css</file>
+    <file>icons/io.github.belfalas.Belfalas-symbolic.svg</file>
+    <file>templates/web/clean-swiss/template.html</file>
+    <file>templates/web/clean-swiss/theme.css</file>
+    <file>templates/web/obsidian-studio/template.html</file>
+    <file>templates/web/obsidian-studio/theme.css</file>
+    <file>templates/web/warm-monograph/template.html</file>
+    <file>templates/web/warm-monograph/theme.css</file>
+    <file>templates/web/technical-mono/template.html</file>
+    <file>templates/web/technical-mono/theme.css</file>
+    <file>templates/beamer/clean-academic.tex</file>
+    <file>templates/beamer/classic-madrid.tex</file>
+    <file>templates/beamer/dark-technical.tex</file>
+  </gresource>
+</gresources>

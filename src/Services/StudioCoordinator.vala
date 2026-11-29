@@ -1,0 +1,466 @@
+/* Copyright (c) 2026 Belfalas Contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+
+using Belfalas.Models;
+using Belfalas.Engines.Canvas;
+using Belfalas.Engines.Web;
+using Belfalas.Engines.Beamer;
+using Belfalas.Widgets;
+
+namespace Belfalas.Services {
+
+    public class StudioCoordinator : GLib.Object {
+        private unowned Window win;
+        private CanvasView canvas_view;
+        private WebStudioView web_view;
+        private BeamerStudioView beamer_view;
+        private ClipboardService clipboard;
+        private Gtk.Box canvas_wrapper;
+
+        public StudioCoordinator (Window win) {
+            this.win = win;
+            this.clipboard = new ClipboardService ();
+
+            setup_engines ();
+            setup_actions ();
+            connect_signals ();
+        }
+
+        private void setup_engines () {
+            canvas_view = new CanvasView ();
+            canvas_view.history = win.history;
+            canvas_view.dark_stage = Settings.get_default ().canvas_dark_stage;
+            canvas_view.selection_changed.connect ((item) => {
+                win.set_selected_item (item);
+            });
+            canvas_view.slide_modified.connect (() => {
+                win.mark_dirty ();
+            });
+
+            // Compact Canvas insert toolbar above CanvasView
+            canvas_wrapper = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
+            var bar = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
+            bar.add_css_class ("toolbar");
+            bar.margin_start = 12;
+            bar.margin_end = 12;
+            bar.margin_top = 4;
+            bar.margin_bottom = 4;
+            bar.halign = Gtk.Align.CENTER;
+
+            var txt_btn = new Gtk.Button.with_label ("Insert Text");
+            txt_btn.icon_name = "insert-text-symbolic";
+            txt_btn.action_name = "win.insert-text";
+
+            var shape_btn = new Gtk.Button.with_label ("Insert Shape");
+            shape_btn.action_name = "win.insert-shape";
+
+            var img_btn = new Gtk.Button.with_label ("Insert Image");
+            img_btn.action_name = "win.insert-image";
+
+            bar.append (txt_btn);
+            bar.append (shape_btn);
+            bar.append (img_btn);
+
+            canvas_wrapper.append (bar);
+            canvas_wrapper.append (canvas_view);
+            win.set_engine_view (EngineKind.CANVAS, canvas_wrapper);
+
+            web_view = new WebStudioView ();
+            web_view.deck_modified.connect (() => win.mark_dirty ());
+            win.set_engine_view (EngineKind.WEB_MARKDOWN, web_view);
+
+            beamer_view = new BeamerStudioView ();
+            beamer_view.deck_modified.connect (() => win.mark_dirty ());
+            win.set_engine_view (EngineKind.LATEX_BEAMER, beamer_view);
+        }
+
+        private void setup_actions () {
+            var insert_text = new GLib.SimpleAction ("insert-text", null);
+            insert_text.activate.connect (() => insert_canvas_item (CanvasItemType.TEXT));
+            win.add_action (insert_text);
+
+            var insert_shape = new GLib.SimpleAction ("insert-shape", null);
+            insert_shape.activate.connect (() => insert_canvas_item (CanvasItemType.SHAPE));
+            win.add_action (insert_shape);
+
+            var insert_image = new GLib.SimpleAction ("insert-image", null);
+            insert_image.activate.connect (() => prompt_insert_image (null));
+            win.add_action (insert_image);
+
+            var del_act = new GLib.SimpleAction ("delete-item", null);
+            del_act.activate.connect (() => canvas_view.delete_selected_item ());
+            win.add_action (del_act);
+
+            var copy_act = new GLib.SimpleAction ("copy-item", null);
+            copy_act.activate.connect (() => {
+                if (win.presentation != null && canvas_view.selected_item != null) {
+                    clipboard.copy_item (canvas_view.selected_item, win.presentation.assets);
+                }
+            });
+            win.add_action (copy_act);
+
+            var paste_act = new GLib.SimpleAction ("paste-item", null);
+            paste_act.activate.connect (() => {
+                var pres = win.presentation;
+                if (pres == null || pres.engine != EngineKind.CANVAS) return;
+                if (pres.current_slide_index < 0 || pres.current_slide_index >= pres.slides.size) return;
+                var slide = pres.slides[pres.current_slide_index];
+                clipboard.paste_into_slide.begin (slide, pres.assets, win.history, (obj, res) => {
+                    if (clipboard.paste_into_slide.end (res)) {
+                        canvas_view.refresh ();
+                    }
+                });
+            });
+            win.add_action (paste_act);
+
+            var app = win.application as Gtk.Application;
+            if (app != null) {
+                app.set_accels_for_action ("win.delete-item", { "Delete" });
+                app.set_accels_for_action ("win.copy-item", { "<Control>c" });
+                app.set_accels_for_action ("win.paste-item", { "<Control>v" });
+            }
+        }
+
+        private void connect_signals () {
+            win.presentation_loaded.connect ((pres) => {
+                if (pres.engine == EngineKind.CANVAS) {
+                    canvas_view.set_presentation_slide (pres, pres.current_slide_index);
+                } else if (pres.engine == EngineKind.WEB_MARKDOWN) {
+                    web_view.set_presentation (pres);
+                } else {
+                    beamer_view.set_presentation (pres);
+                }
+            });
+
+            win.slide_selection_changed.connect ((idx) => {
+                var pres = win.presentation;
+                if (pres == null) return;
+                if (pres.engine == EngineKind.CANVAS) {
+                    canvas_view.set_presentation_slide (pres, idx);
+                } else if (pres.engine == EngineKind.WEB_MARKDOWN) {
+                    web_view.show_slide (idx);
+                } else {
+                    beamer_view.show_page (idx);
+                }
+            });
+
+            win.stage_appearance_changed.connect (() => {
+                canvas_view.dark_stage = Settings.get_default ().canvas_dark_stage;
+            });
+
+            win.web_theme_update_requested.connect (() => {
+                var pres = win.presentation;
+                if (pres == null || pres.web_deck == null) return;
+                var preset = ThemePreset.get_by_id (pres.web_deck.theme_id);
+                web_view.update_theme_live (preset, pres.web_deck.theme_overrides);
+            });
+
+            win.beamer_compile_requested.connect (() => {
+                beamer_view.compile_now ();
+            });
+
+            win.replace_image_requested.connect ((item) => {
+                prompt_insert_image (item);
+            });
+
+            win.export_requested.connect ((pres) => {
+                prompt_export (pres);
+            });
+
+            win.present_requested.connect ((pres) => {
+                start_presentation (pres);
+            });
+        }
+
+        private void insert_canvas_item (CanvasItemType item_type) {
+            var pres = win.presentation;
+            if (pres == null || pres.engine != EngineKind.CANVAS) return;
+            if (pres.current_slide_index < 0 || pres.current_slide_index >= pres.slides.size) return;
+
+            var slide = pres.slides[pres.current_slide_index];
+            var theme = ThemePreset.get_by_id (pres.theme_id);
+            var item = new CanvasItemModel (item_type);
+            item.x = 450.0;
+            item.y = 550.0;
+            item.width = 600.0;
+            item.height = 240.0;
+
+            if (item_type == CanvasItemType.TEXT) {
+                item.text = "New Text";
+                item.font_family = theme.font_body;
+                item.font_size = 28;
+                item.color = theme.fg;
+            } else if (item_type == CanvasItemType.SHAPE) {
+                item.background_color = theme.accent;
+                item.border_radius = 12;
+            }
+
+            win.history.push_and_execute (new AddItemCommand (slide, item));
+            canvas_view.refresh ();
+            canvas_view.select_item (item);
+        }
+
+        private void prompt_insert_image (CanvasItemModel? replace_target) {
+            var pres = win.presentation;
+            if (pres == null || pres.engine != EngineKind.CANVAS) return;
+
+            var dialog = new Gtk.FileDialog ();
+            dialog.title = (replace_target == null) ? "Insert Image" : "Replace Image";
+            var filter = new Gtk.FileFilter ();
+            filter.name = "Images (PNG, JPEG, WebP, SVG)";
+            filter.add_mime_type ("image/png");
+            filter.add_mime_type ("image/jpeg");
+            filter.add_mime_type ("image/webp");
+            filter.add_mime_type ("image/svg+xml");
+            var filters = new GLib.ListStore (typeof (Gtk.FileFilter));
+            filters.append (filter);
+            dialog.filters = filters;
+
+            dialog.open.begin (win, null, (obj, res) => {
+                try {
+                    var file = dialog.open.end (res);
+                    if (file == null) return;
+                    uint8[] data;
+                    file.load_contents (null, out data, null);
+                    string ext = "png";
+                    string name = (file.get_basename () ?? "").down ();
+                    if (name.has_suffix (".jpg") || name.has_suffix (".jpeg")) ext = "jpg";
+                    else if (name.has_suffix (".webp")) ext = "webp";
+                    else if (name.has_suffix (".svg")) ext = "svg";
+
+                    var asset = pres.assets.add_bytes (new GLib.Bytes (data), ext);
+                    if (replace_target != null) {
+                        replace_target.asset_id = asset.id;
+                        win.mark_dirty ();
+                        canvas_view.refresh ();
+                    } else if (pres.current_slide_index >= 0 && pres.current_slide_index < pres.slides.size) {
+                        var slide = pres.slides[pres.current_slide_index];
+                        var item = new CanvasItemModel (CanvasItemType.IMAGE);
+                        item.x = 450.0;
+                        item.y = 400.0;
+                        item.width = 600.0;
+                        item.height = 450.0;
+                        item.asset_id = asset.id;
+                        win.history.push_and_execute (new AddItemCommand (slide, item));
+                        canvas_view.refresh ();
+                        canvas_view.select_item (item);
+                    }
+                } catch (GLib.Error e) {
+                    // Cancelled or unreadable
+                }
+            });
+        }
+
+        private void prompt_export (Presentation pres) {
+            var dialog = new Gtk.FileDialog ();
+            string stem = pres.title.strip ();
+            if (stem == "") stem = "presentation";
+
+            if (pres.engine == EngineKind.WEB_MARKDOWN) {
+                dialog.title = "Export Presentation (HTML or PDF)";
+                dialog.initial_name = stem + ".html";
+            } else {
+                dialog.title = "Export Presentation as PDF";
+                dialog.initial_name = stem + ".pdf";
+            }
+
+            dialog.save.begin (win, null, (obj, res) => {
+                try {
+                    var file = dialog.save.end (res);
+                    if (file == null) return;
+                    string lower = (file.get_basename () ?? "").down ();
+                    if (pres.engine == EngineKind.CANVAS) {
+                        ExportService.export_canvas_pdf (pres, file);
+                        win.show_toast ("Exported PDF");
+                    } else if (pres.engine == EngineKind.WEB_MARKDOWN) {
+                        if (lower.has_suffix (".pdf")) {
+                            ExportService.export_web_pdf.begin (pres, file, win, (o, r) => {
+                                try {
+                                    ExportService.export_web_pdf.end (r);
+                                    win.show_toast ("Exported PDF");
+                                } catch (GLib.Error e) {
+                                    win.show_toast ("Export failed: " + e.message);
+                                }
+                            });
+                        } else {
+                            ExportService.export_web_html (pres, file);
+                            win.show_toast ("Exported HTML5 presentation");
+                        }
+                    } else {
+                        if (lower.has_suffix (".tex")) {
+                            ExportService.export_beamer_tex (pres, file);
+                            win.show_toast ("Exported LaTeX source");
+                        } else {
+                            ExportService.export_beamer_pdf (pres, file);
+                            win.show_toast ("Exported PDF");
+                        }
+                    }
+                } catch (GLib.Error e) {
+                    win.show_toast ("Export failed: " + e.message);
+                }
+            });
+        }
+
+        private void start_presentation (Presentation pres) {
+            var app = win.application as Gtk.Application;
+            if (app == null) return;
+
+            var display = Gdk.Display.get_default ();
+            Gdk.Monitor? external_mon = null;
+            if (display != null) {
+                var monitors = display.get_monitors ();
+                if (monitors.get_n_items () > 1) {
+                    external_mon = monitors.get_item (1) as Gdk.Monitor;
+                }
+            }
+
+            var audience = new AudienceWindow (app, external_mon);
+            PresenterWindow? presenter = (external_mon != null) ? new PresenterWindow (app) : null;
+
+            uint inhibit_cookie = app.inhibit (
+                win,
+                Gtk.ApplicationInhibitFlags.IDLE | Gtk.ApplicationInhibitFlags.SUSPEND,
+                "Presenting slideshow"
+            );
+
+            int slide_idx = pres.current_slide_index.clamp (0, int.max (0, pres.slides.size - 1));
+            int step_idx = 0;
+
+            WebPreviewView? aud_web = null;
+            BeamerPreviewView? aud_beamer = null;
+            Gee.ArrayList<string>? web_slides = null;
+
+            if (pres.engine == EngineKind.WEB_MARKDOWN && pres.web_deck != null) {
+                web_slides = MarkdownRenderer.split_slides (pres.web_deck.markdown_source);
+                slide_idx = slide_idx.clamp (0, int.max (0, web_slides.size - 1));
+                aud_web = new WebPreviewView ();
+                aud_web.load_presentation (pres, slide_idx);
+                audience.set_slide_widget (aud_web, SlideTransition.NONE);
+            } else if (pres.engine == EngineKind.LATEX_BEAMER && pres.beamer_deck != null) {
+                aud_beamer = new BeamerPreviewView ();
+                aud_beamer.load_pdf_bytes (pres.beamer_deck.cached_pdf_bytes);
+                slide_idx = slide_idx.clamp (0, int.max (0, aud_beamer.page_count - 1));
+            }
+
+            void render_current () {
+                if (pres.engine == EngineKind.CANVAS && pres.slides.size > 0) {
+                    var slide = pres.slides[slide_idx];
+                    var steps = slide.get_distinct_build_steps ();
+                    int max_step = (step_idx < steps.size) ? steps[step_idx] : int.MAX;
+                    var tex = CanvasRenderer.render_to_texture (slide, pres.assets, 1280, 720, max_step, pres.aspect_ratio);
+                    audience.set_slide_paintable (tex, slide.transition);
+
+                    if (presenter != null) {
+                        Gdk.Texture? next_tex = null;
+                        if (step_idx + 1 < steps.size) {
+                            next_tex = CanvasRenderer.render_to_texture (slide, pres.assets, 480, 270, steps[step_idx + 1], pres.aspect_ratio);
+                        } else if (slide_idx + 1 < pres.slides.size) {
+                            var ns = pres.slides[slide_idx + 1];
+                            var nsteps = ns.get_distinct_build_steps ();
+                            int nmax = (nsteps.size > 0) ? nsteps[0] : int.MAX;
+                            next_tex = CanvasRenderer.render_to_texture (ns, pres.assets, 480, 270, nmax, pres.aspect_ratio);
+                        }
+                        presenter.set_previews (tex, next_tex);
+                        presenter.set_slide_info (slide_idx, pres.slides.size, slide.notes);
+                    }
+                } else if (pres.engine == EngineKind.WEB_MARKDOWN && aud_web != null && web_slides != null) {
+                    aud_web.show_slide (slide_idx);
+                    if (presenter != null) {
+                        presenter.set_slide_info (slide_idx, web_slides.size, "");
+                    }
+                } else if (pres.engine == EngineKind.LATEX_BEAMER && aud_beamer != null && aud_beamer.page_count > 0) {
+                    var tex = aud_beamer.render_page_texture (slide_idx, 1280, 720, 1);
+                    if (tex != null) audience.set_slide_paintable (tex, SlideTransition.CROSSFADE);
+                    if (presenter != null) {
+                        Gdk.Texture? next_tex = (slide_idx + 1 < aud_beamer.page_count)
+                            ? aud_beamer.render_page_texture (slide_idx + 1, 480, 270, 1)
+                            : null;
+                        presenter.set_previews (tex, next_tex);
+                        string note = (pres.beamer_deck != null && pres.beamer_deck.per_page_notes.has_key (slide_idx))
+                            ? pres.beamer_deck.per_page_notes[slide_idx] : "";
+                        presenter.set_slide_info (slide_idx, aud_beamer.page_count, note);
+                    }
+                }
+            }
+
+            void go_next () {
+                if (pres.engine == EngineKind.CANVAS && pres.slides.size > 0) {
+                    var steps = pres.slides[slide_idx].get_distinct_build_steps ();
+                    if (step_idx + 1 < steps.size) {
+                        step_idx++;
+                        render_current ();
+                        return;
+                    }
+                    if (slide_idx + 1 < pres.slides.size) {
+                        slide_idx++;
+                        step_idx = 0;
+                        render_current ();
+                    }
+                } else if (pres.engine == EngineKind.WEB_MARKDOWN && web_slides != null) {
+                    if (slide_idx + 1 < web_slides.size) {
+                        slide_idx++;
+                        render_current ();
+                    }
+                } else if (pres.engine == EngineKind.LATEX_BEAMER && aud_beamer != null) {
+                    if (slide_idx + 1 < aud_beamer.page_count) {
+                        slide_idx++;
+                        render_current ();
+                    }
+                }
+            }
+
+            void go_prev () {
+                if (pres.engine == EngineKind.CANVAS && pres.slides.size > 0) {
+                    if (step_idx > 0) {
+                        step_idx--;
+                        render_current ();
+                        return;
+                    }
+                    if (slide_idx > 0) {
+                        slide_idx--;
+                        var steps = pres.slides[slide_idx].get_distinct_build_steps ();
+                        step_idx = int.max (0, steps.size - 1);
+                        render_current ();
+                    }
+                } else if (slide_idx > 0) {
+                    slide_idx--;
+                    render_current ();
+                }
+            }
+
+            bool closed = false;
+            void stop_all () {
+                if (closed) return;
+                closed = true;
+                if (inhibit_cookie != 0) app.uninhibit (inhibit_cookie);
+                audience.close ();
+                if (presenter != null) presenter.close ();
+            }
+
+            audience.next_requested.connect (() => go_next ());
+            audience.prev_requested.connect (() => go_prev ());
+            audience.exit_requested.connect (() => stop_all ());
+            audience.close_request.connect (() => { stop_all (); return false; });
+
+            if (presenter != null) {
+                presenter.next_requested.connect (() => go_next ());
+                presenter.prev_requested.connect (() => go_prev ());
+                presenter.jump_to_slide_requested.connect ((idx) => {
+                    slide_idx = idx;
+                    step_idx = 0;
+                    render_current ();
+                });
+                presenter.blackout_toggled.connect (() => audience.set_blank_mode (ScreenBlankMode.BLACKOUT));
+                presenter.whiteout_toggled.connect (() => audience.set_blank_mode (ScreenBlankMode.WHITEOUT));
+                presenter.laser_moved.connect ((nx, ny, vis) => audience.set_laser_position (nx, ny, vis));
+                audience.laser_toggled.connect ((act) => presenter.sync_laser_toggle (act));
+                presenter.exit_requested.connect (() => stop_all ());
+                presenter.close_request.connect (() => { stop_all (); return false; });
+                presenter.present ();
+            }
+
+            render_current ();
+            audience.present ();
+        }
+    }
+}

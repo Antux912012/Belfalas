@@ -1,0 +1,11 @@
+/* Copyright (c) 2026 Belfalas Contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+
+namespace Belfalas.Config {
+    public const string APP_ID = @APP_ID@;
+    public const string VERSION = @VERSION@;
+    public const string GETTEXT_PACKAGE = @GETTEXT_PACKAGE@;
+    public const string LOCALEDIR = @LOCALEDIR@;
+    public const string DATADIR = @DATADIR@;
+    public const string RESOURCE_PATH = @RESOURCE_PATH@;
+}

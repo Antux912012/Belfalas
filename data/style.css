@@ -1,0 +1,107 @@
+/* Copyright (c) 2026 Belfalas Contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+
+/* Neutral recessed stage mat around slides */
+.belfalas-canvas-stage {
+  background-color: #E3E4E8;
+}
+
+.belfalas-canvas-stage.dark-stage {
+  background-color: #1C1C1F;
+}
+
+/* Slide thumbnail & card framing */
+.belfalas-slide-thumb {
+  border-radius: 6px;
+  border: 1px solid alpha(currentColor, 0.14);
+  background-color: var(--view-bg-color);
+}
+
+.belfalas-slide-row:selected .belfalas-slide-thumb {
+  border: 2px solid var(--accent-bg-color);
+}
+
+/* Color & gradient swatch buttons */
+.belfalas-color-button {
+  padding: 3px;
+  min-width: 36px;
+  min-height: 28px;
+}
+
+.belfalas-swatch-btn {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid alpha(currentColor, 0.18);
+}
+
+/* WCAG contrast ratio badges */
+.wcag-badge {
+  font-size: 0.8em;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 9999px;
+}
+
+.wcag-aaa {
+  background-color: #26A269;
+  color: #FFFFFF;
+}
+
+.wcag-aa {
+  background-color: #1C71D8;
+  color: #FFFFFF;
+}
+
+.wcag-large {
+  background-color: #E5A50A;
+  color: #1A1A1A;
+}
+
+.wcag-low {
+  background-color: #C01C28;
+  color: #FFFFFF;
+}
+
+/* Welcome view recent cards */
+.belfalas-recent-card {
+  border-radius: 12px;
+  padding: 12px;
+  background-color: var(--card-bg-color);
+}
+
+/* Template chooser cards */
+.belfalas-template-card {
+  border-radius: 12px;
+  padding: 10px;
+}
+
+/* Presenter Cockpit */
+.belfalas-audience-window {
+  background-color: #000000;
+}
+
+.belfalas-presenter-clock {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.belfalas-laser-pad {
+  background-color: alpha(var(--window-fg-color), 0.06);
+  border: 1px dashed alpha(var(--window-fg-color), 0.25);
+  border-radius: 10px;
+}
+
+.belfalas-presenter-notes {
+  background-color: var(--view-bg-color);
+  color: var(--view-fg-color);
+}
+
+/* Respect reduced motion preference */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0.01ms;
+    animation-duration: 0.01ms;
+  }
+}

@@ -1,0 +1,16 @@
+build/
+build-flatpak/
+.flatpak-builder/
+repo/
+debian/.debhelper/
+debian/belfalas/
+debian/belfalas.substvars
+debian/files
+debian/debhelper-build-stamp
+*.deb
+*.buildinfo
+*.changes
+*.o
+*.swp
+*~
+.DS_Store

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{TITLE}}</title>
+  <link rel="stylesheet" href="theme.css" />
+  {{THEME_OVERRIDES}}
+</head>
+<body>
+  <main id="belfalas-deck" class="deck" aria-live="polite">
+    {{SLIDES}}
+  </main>
+  <script>
+    (function () {
+      var current = 0;
+      function getSlides() {
+        return Array.prototype.slice.call(document.querySelectorAll('#belfalas-deck > .slide'));
+      }
+      window.belfalasShowSlide = function (idx) {
+        var slides = getSlides();
+        if (!slides.length) return;
+        var target = Math.max(0, Math.min(idx | 0, slides.length - 1));
+        current = target;
+        slides.forEach(function (el, i) {
+          var active = (i === target);
+          el.classList.toggle('is-active', active);
+          el.setAttribute('aria-hidden', active ? 'false' : 'true');
+        });
+      };
+      document.addEventListener('DOMContentLoaded', function () {
+        window.belfalasShowSlide(0);
+      });
+      document.addEventListener('keydown', function (ev) {
+        if (ev.key === 'ArrowRight' || ev.key === 'PageDown' || ev.key === ' ') {
+          window.belfalasShowSlide(current + 1);
+        } else if (ev.key === 'ArrowLeft' || ev.key === 'PageUp') {
+          window.belfalasShowSlide(current - 1);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

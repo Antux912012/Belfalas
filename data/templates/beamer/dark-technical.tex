@@ -1,0 +1,45 @@
+% Copyright (c) 2026 Belfalas Contributors
+% SPDX-License-Identifier: GPL-3.0-or-later
+\documentclass[11pt,aspectratio=169]{beamer}
+\usepackage[utf8]{inputenc}
+\usepackage{graphicx}
+\usepackage{listings}
+
+\usetheme{default}
+\usecolortheme{default}
+\IfFileExists{belfalas-theme.tex}{\input{belfalas-theme.tex}}{}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single
+}
+
+\title{Technical Architecture}
+\subtitle{Systems \& Engineering Notes}
+\author{Engineering Team}
+\date{\today}
+
+\begin{document}
+
+\begin{frame}[plain]
+  \titlepage
+\end{frame}
+
+\begin{frame}{System Goals}
+  \begin{itemize}
+    \item Predictable latency under load
+    \item Clean module boundaries
+    \item Reproducible builds and verification
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{Example Configuration}
+\begin{lstlisting}
+service:
+  workers: 4
+  timeout_ms: 250
+\end{lstlisting}
+\end{frame}
+
+\end{document}
