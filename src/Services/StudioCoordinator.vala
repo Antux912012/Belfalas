@@ -11,22 +11,23 @@ namespace Belfalas.Services {
 
     public class StudioCoordinator : GLib.Object {
         private unowned Window win;
-        private CanvasView canvas_view;
-        private WebStudioView web_view;
-        private BeamerStudioView beamer_view;
+        private CanvasView? canvas_view = null;
+        private WebStudioView? web_view = null;
+        private BeamerStudioView? beamer_view = null;
         private ClipboardService clipboard;
-        private Gtk.Box canvas_wrapper;
+        private Gtk.Box? canvas_wrapper = null;
 
         public StudioCoordinator (Window win) {
             this.win = win;
             this.clipboard = new ClipboardService ();
 
-            setup_engines ();
             setup_actions ();
             connect_signals ();
         }
 
-        private void setup_engines () {
+        private CanvasView ensure_canvas_view () {
+            if (canvas_view != null) return canvas_view;
+
             canvas_view = new CanvasView ();
             canvas_view.history = win.history;
             canvas_view.dark_stage = Settings.get_default ().canvas_dark_stage;
@@ -64,14 +65,25 @@ namespace Belfalas.Services {
             canvas_wrapper.append (bar);
             canvas_wrapper.append (canvas_view);
             win.set_engine_view (EngineKind.CANVAS, canvas_wrapper);
+            return canvas_view;
+        }
+
+        private WebStudioView ensure_web_view () {
+            if (web_view != null) return web_view;
 
             web_view = new WebStudioView ();
             web_view.deck_modified.connect (() => win.mark_dirty ());
             win.set_engine_view (EngineKind.WEB_MARKDOWN, web_view);
+            return web_view;
+        }
+
+        private BeamerStudioView ensure_beamer_view () {
+            if (beamer_view != null) return beamer_view;
 
             beamer_view = new BeamerStudioView ();
             beamer_view.deck_modified.connect (() => win.mark_dirty ());
             win.set_engine_view (EngineKind.LATEX_BEAMER, beamer_view);
+            return beamer_view;
         }
 
         private void setup_actions () {
@@ -88,12 +100,14 @@ namespace Belfalas.Services {
             win.add_action (insert_image);
 
             var del_act = new GLib.SimpleAction ("delete-item", null);
-            del_act.activate.connect (() => canvas_view.delete_selected_item ());
+            del_act.activate.connect (() => {
+                if (canvas_view != null) canvas_view.delete_selected_item ();
+            });
             win.add_action (del_act);
 
             var copy_act = new GLib.SimpleAction ("copy-item", null);
             copy_act.activate.connect (() => {
-                if (win.presentation != null && canvas_view.selected_item != null) {
+                if (win.presentation != null && canvas_view != null && canvas_view.selected_item != null) {
                     clipboard.copy_item (canvas_view.selected_item, win.presentation.assets);
                 }
             });
@@ -106,7 +120,7 @@ namespace Belfalas.Services {
                 if (pres.current_slide_index < 0 || pres.current_slide_index >= pres.slides.size) return;
                 var slide = pres.slides[pres.current_slide_index];
                 clipboard.paste_into_slide.begin (slide, pres.assets, win.history, (obj, res) => {
-                    if (clipboard.paste_into_slide.end (res)) {
+                    if (clipboard.paste_into_slide.end (res) && canvas_view != null) {
                         canvas_view.refresh ();
                     }
                 });
@@ -124,11 +138,11 @@ namespace Belfalas.Services {
         private void connect_signals () {
             win.presentation_loaded.connect ((pres) => {
                 if (pres.engine == EngineKind.CANVAS) {
-                    canvas_view.set_presentation_slide (pres, pres.current_slide_index);
+                    ensure_canvas_view ().set_presentation_slide (pres, pres.current_slide_index);
                 } else if (pres.engine == EngineKind.WEB_MARKDOWN) {
-                    web_view.set_presentation (pres);
+                    ensure_web_view ().set_presentation (pres);
                 } else {
-                    beamer_view.set_presentation (pres);
+                    ensure_beamer_view ().set_presentation (pres);
                 }
             });
 
@@ -136,27 +150,31 @@ namespace Belfalas.Services {
                 var pres = win.presentation;
                 if (pres == null) return;
                 if (pres.engine == EngineKind.CANVAS) {
-                    canvas_view.set_presentation_slide (pres, idx);
+                    if (canvas_view != null) canvas_view.set_presentation_slide (pres, idx);
                 } else if (pres.engine == EngineKind.WEB_MARKDOWN) {
-                    web_view.show_slide (idx);
+                    if (web_view != null) web_view.show_slide (idx);
                 } else {
-                    beamer_view.show_page (idx);
+                    if (beamer_view != null) beamer_view.show_page (idx);
                 }
             });
 
             win.stage_appearance_changed.connect (() => {
-                canvas_view.dark_stage = Settings.get_default ().canvas_dark_stage;
+                if (canvas_view != null) {
+                    canvas_view.dark_stage = Settings.get_default ().canvas_dark_stage;
+                }
             });
 
             win.web_theme_update_requested.connect (() => {
                 var pres = win.presentation;
-                if (pres == null || pres.web_deck == null) return;
+                if (pres == null || pres.web_deck == null || web_view == null) return;
                 var preset = ThemePreset.get_by_id (pres.web_deck.theme_id);
                 web_view.update_theme_live (preset, pres.web_deck.theme_overrides);
             });
 
             win.beamer_compile_requested.connect (() => {
-                beamer_view.compile_now ();
+                if (beamer_view != null) {
+                    beamer_view.compile_now ();
+                }
             });
 
             win.replace_image_requested.connect ((item) => {
@@ -195,9 +213,10 @@ namespace Belfalas.Services {
                 item.border_radius = 12;
             }
 
+            var cv = ensure_canvas_view ();
             win.history.push_and_execute (new AddItemCommand (slide, item));
-            canvas_view.refresh ();
-            canvas_view.select_item (item);
+            cv.refresh ();
+            cv.select_item (item);
         }
 
         private void prompt_insert_image (CanvasItemModel? replace_target) {
@@ -232,7 +251,7 @@ namespace Belfalas.Services {
                     if (replace_target != null) {
                         replace_target.asset_id = asset.id;
                         win.mark_dirty ();
-                        canvas_view.refresh ();
+                        if (canvas_view != null) canvas_view.refresh ();
                     } else if (pres.current_slide_index >= 0 && pres.current_slide_index < pres.slides.size) {
                         var slide = pres.slides[pres.current_slide_index];
                         var item = new CanvasItemModel (CanvasItemType.IMAGE);
@@ -241,9 +260,10 @@ namespace Belfalas.Services {
                         item.width = 600.0;
                         item.height = 450.0;
                         item.asset_id = asset.id;
+                        var cv = ensure_canvas_view ();
                         win.history.push_and_execute (new AddItemCommand (slide, item));
-                        canvas_view.refresh ();
-                        canvas_view.select_item (item);
+                        cv.refresh ();
+                        cv.select_item (item);
                     }
                 } catch (GLib.Error e) {
                     // Cancelled or unreadable
@@ -256,20 +276,45 @@ namespace Belfalas.Services {
             string stem = pres.title.strip ();
             if (stem == "") stem = "presentation";
 
-            if (pres.engine == EngineKind.WEB_MARKDOWN) {
-                dialog.title = "Export Presentation (HTML or PDF)";
-                dialog.initial_name = stem + ".html";
-            } else {
-                dialog.title = "Export Presentation as PDF";
-                dialog.initial_name = stem + ".pdf";
+            string wf = Settings.get_default ().working_folder;
+            if (wf != "") {
+                dialog.initial_folder = GLib.File.new_for_uri (wf);
             }
+
+            dialog.title = "Export Presentation (PDF, ODP, PPTX, PPT, Keynote, HTML, TeX)";
+            dialog.initial_name = (pres.engine == EngineKind.WEB_MARKDOWN) ? (stem + ".html") : (stem + ".pdf");
+
+            var f_all = new Gtk.FileFilter ();
+            f_all.name = "All Export Formats (*.pdf, *.odp, *.pptx, *.ppt, *.key, *.html, *.tex)";
+            f_all.add_pattern ("*.pdf");
+            f_all.add_pattern ("*.odp");
+            f_all.add_pattern ("*.pptx");
+            f_all.add_pattern ("*.ppt");
+            f_all.add_pattern ("*.key");
+            f_all.add_pattern ("*.html");
+            f_all.add_pattern ("*.tex");
+            var filters = new GLib.ListStore (typeof (Gtk.FileFilter));
+            filters.append (f_all);
+            dialog.filters = filters;
 
             dialog.save.begin (win, null, (obj, res) => {
                 try {
                     var file = dialog.save.end (res);
                     if (file == null) return;
                     string lower = (file.get_basename () ?? "").down ();
-                    if (pres.engine == EngineKind.CANVAS) {
+                    if (lower.has_suffix (".odp")) {
+                        OfficeInteropService.export_odp (pres, file);
+                        win.show_toast ("Exported OpenDocument (.odp)");
+                    } else if (lower.has_suffix (".pptx")) {
+                        OfficeInteropService.export_pptx (pres, file);
+                        win.show_toast ("Exported PowerPoint (.pptx)");
+                    } else if (lower.has_suffix (".ppt")) {
+                        OfficeInteropService.export_ppt (pres, file);
+                        win.show_toast ("Exported PowerPoint (.ppt)");
+                    } else if (lower.has_suffix (".key")) {
+                        OfficeInteropService.export_keynote (pres, file);
+                        win.show_toast ("Exported Keynote (.key)");
+                    } else if (pres.engine == EngineKind.CANVAS) {
                         ExportService.export_canvas_pdf (pres, file);
                         win.show_toast ("Exported PDF");
                     } else if (pres.engine == EngineKind.WEB_MARKDOWN) {

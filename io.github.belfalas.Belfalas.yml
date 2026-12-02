@@ -9,6 +9,7 @@ command: io.github.belfalas.Belfalas
 
 finish-args:
   - --share=ipc
+  - --share=network
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri
@@ -35,40 +36,24 @@ cleanup:
   - '*.a'
 
 modules:
-  - name: libgee
-    config-opts:
-      - --enable-introspection=no
-    cleanup:
-      - /share/vala
-    sources:
-      - type: archive
-        url: https://download.gnome.org/sources/libgee/0.20/libgee-0.20.8.tar.xz
-        sha256: 189815ac183d128c256744b769037705204b24212650016143065848d2948a20
-
-  - name: gtksourceview-5
-    buildsystem: meson
-    config-opts:
-      - -Ddocumentation=false
-      - -Dintrospection=disabled
-      - -Dvapi=true
-    sources:
-      - type: archive
-        url: https://download.gnome.org/sources/gtksourceview/5.16/gtksourceview-5.16.0.tar.xz
-        sha256: 65341f01993757435f0b3a80147f951f33144a0b8291409e33b982d0b4437412
-
   - name: cmark-gfm
     buildsystem: cmake-ninja
+    builddir: true
     config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_POLICY_VERSION_MINIMUM=3.5
       - -DCMARK_TESTS=OFF
       - -DCMARK_STATIC=OFF
     sources:
       - type: archive
         url: https://github.com/github/cmark-gfm/archive/refs/tags/0.29.0.gfm.13.tar.gz
-        sha256: 02c1f74bc055de5a0f0be7a9ab8680a60917e6ef9c8e61e12689050096a1c80d
+        sha256: 5abc61798ebd9de5660bc076443c07abad2b8d15dbc11094a3a79644b8ad243a
 
   - name: poppler
     buildsystem: cmake-ninja
+    builddir: true
     config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
       - -DENABLE_GLIB=ON
       - -DENABLE_GOBJECT_INTROSPECTION=ON
       - -DENABLE_QT5=OFF
@@ -84,7 +69,7 @@ modules:
     sources:
       - type: archive
         url: https://poppler.freedesktop.org/poppler-25.04.0.tar.xz
-        sha256: 0000000000000000000000000000000000000000000000000000000000000000
+        sha256: b010c596dce127fba88532fd2f1043e55ea30601767952d0f2c0a80e7dc0da3d
 
   - name: belfalas
     buildsystem: meson

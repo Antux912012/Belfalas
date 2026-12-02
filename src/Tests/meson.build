@@ -39,3 +39,11 @@ beamer_compile_exe = executable (
     install: false
 )
 test ('beamer-compile-test', beamer_compile_exe, env: test_env)
+
+office_interop_exe = executable (
+    'office-interop-test',
+    files ('OfficeInteropTest.vala'),
+    dependencies: [belfalas_engine_shared_dep],
+    install: false
+)
+test ('office-interop-test', office_interop_exe, env: test_env)

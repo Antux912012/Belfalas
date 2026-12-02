@@ -5,7 +5,28 @@ namespace Belfalas.Services {
 
     public class Settings : GLib.Object {
         private static Settings? _instance = null;
-        public GLib.Settings schema { get; private set; }
+        public GLib.Settings? schema { get; private set; default = null; }
+        private GLib.SettingsSchema? resolved_schema = null;
+
+        // In-memory fallback fields used when GSettings schema is not installed
+        private int _window_width = 1280;
+        private int _window_height = 800;
+        private bool _window_maximized = false;
+        private string _color_scheme = "system";
+        private bool _canvas_dark_stage = true;
+        private bool _inspector_visible = true;
+        private string _default_engine = "canvas";
+        private string _editor_font = "Monospace 11";
+        private bool _editor_show_line_numbers = true;
+        private bool _allow_remote_assets = false;
+        private bool _beamer_auto_compile = true;
+        private int _presenter_target_minutes = 0;
+        private bool _first_run_completed = false;
+        private string _working_folder = "";
+        private string _app_theme = "system";
+        private string _accent_color = "blue";
+        private string _color_palette = "adwaita";
+        private string[] _recent_files = {};
 
         public static Settings get_default () {
             if (_instance == null) {
@@ -15,72 +36,169 @@ namespace Belfalas.Services {
         }
 
         private Settings () {
-            schema = new GLib.Settings (Belfalas.Config.APP_ID);
+            var src = GLib.SettingsSchemaSource.get_default ();
+            if (src != null) {
+                resolved_schema = src.lookup (Belfalas.Config.APP_ID, true);
+            }
+            if (resolved_schema != null) {
+                schema = new GLib.Settings (Belfalas.Config.APP_ID);
+            } else {
+                warning ("GSettings schema '%s' not found; using in-memory defaults.", Belfalas.Config.APP_ID);
+            }
+        }
+
+        private bool has_key (string key) {
+            return schema != null && resolved_schema != null && resolved_schema.has_key (key);
         }
 
         public int window_width {
-            get { return schema.get_int ("window-width"); }
-            set { schema.set_int ("window-width", value); }
+            get { return (schema != null) ? schema.get_int ("window-width") : _window_width; }
+            set {
+                if (schema != null) schema.set_int ("window-width", value);
+                else _window_width = value;
+            }
         }
 
         public int window_height {
-            get { return schema.get_int ("window-height"); }
-            set { schema.set_int ("window-height", value); }
+            get { return (schema != null) ? schema.get_int ("window-height") : _window_height; }
+            set {
+                if (schema != null) schema.set_int ("window-height", value);
+                else _window_height = value;
+            }
         }
 
         public bool window_maximized {
-            get { return schema.get_boolean ("window-maximized"); }
-            set { schema.set_boolean ("window-maximized", value); }
+            get { return (schema != null) ? schema.get_boolean ("window-maximized") : _window_maximized; }
+            set {
+                if (schema != null) schema.set_boolean ("window-maximized", value);
+                else _window_maximized = value;
+            }
         }
 
         public string color_scheme {
-            owned get { return schema.get_string ("color-scheme"); }
-            set { schema.set_string ("color-scheme", value); }
+            owned get { return (schema != null) ? schema.get_string ("color-scheme") : _color_scheme; }
+            set {
+                if (schema != null) schema.set_string ("color-scheme", value);
+                else _color_scheme = value;
+                appearance_changed ();
+            }
         }
 
         public bool canvas_dark_stage {
-            get { return schema.get_boolean ("canvas-dark-stage"); }
-            set { schema.set_boolean ("canvas-dark-stage", value); }
+            get { return (schema != null) ? schema.get_boolean ("canvas-dark-stage") : _canvas_dark_stage; }
+            set {
+                if (schema != null) schema.set_boolean ("canvas-dark-stage", value);
+                else _canvas_dark_stage = value;
+            }
         }
 
         public bool inspector_visible {
-            get { return schema.get_boolean ("inspector-visible"); }
-            set { schema.set_boolean ("inspector-visible", value); }
+            get { return (schema != null) ? schema.get_boolean ("inspector-visible") : _inspector_visible; }
+            set {
+                if (schema != null) schema.set_boolean ("inspector-visible", value);
+                else _inspector_visible = value;
+            }
         }
 
         public string default_engine {
-            owned get { return schema.get_string ("default-engine"); }
-            set { schema.set_string ("default-engine", value); }
+            owned get { return (schema != null) ? schema.get_string ("default-engine") : _default_engine; }
+            set {
+                if (schema != null) schema.set_string ("default-engine", value);
+                else _default_engine = value;
+            }
         }
 
         public string editor_font {
-            owned get { return schema.get_string ("editor-font"); }
-            set { schema.set_string ("editor-font", value); }
+            owned get { return (schema != null) ? schema.get_string ("editor-font") : _editor_font; }
+            set {
+                if (schema != null) schema.set_string ("editor-font", value);
+                else _editor_font = value;
+            }
         }
 
         public bool editor_show_line_numbers {
-            get { return schema.get_boolean ("editor-show-line-numbers"); }
-            set { schema.set_boolean ("editor-show-line-numbers", value); }
+            get { return (schema != null) ? schema.get_boolean ("editor-show-line-numbers") : _editor_show_line_numbers; }
+            set {
+                if (schema != null) schema.set_boolean ("editor-show-line-numbers", value);
+                else _editor_show_line_numbers = value;
+            }
         }
 
         public bool allow_remote_assets {
-            get { return schema.get_boolean ("allow-remote-assets"); }
-            set { schema.set_boolean ("allow-remote-assets", value); }
+            get { return (schema != null) ? schema.get_boolean ("allow-remote-assets") : _allow_remote_assets; }
+            set {
+                if (schema != null) schema.set_boolean ("allow-remote-assets", value);
+                else _allow_remote_assets = value;
+            }
         }
 
         public bool beamer_auto_compile {
-            get { return schema.get_boolean ("beamer-auto-compile"); }
-            set { schema.set_boolean ("beamer-auto-compile", value); }
+            get { return (schema != null) ? schema.get_boolean ("beamer-auto-compile") : _beamer_auto_compile; }
+            set {
+                if (schema != null) schema.set_boolean ("beamer-auto-compile", value);
+                else _beamer_auto_compile = value;
+            }
         }
 
         public int presenter_target_minutes {
-            get { return schema.get_int ("presenter-target-minutes"); }
-            set { schema.set_int ("presenter-target-minutes", value); }
+            get { return (schema != null) ? schema.get_int ("presenter-target-minutes") : _presenter_target_minutes; }
+            set {
+                if (schema != null) schema.set_int ("presenter-target-minutes", value);
+                else _presenter_target_minutes = value;
+            }
+        }
+
+        public bool first_run_completed {
+            get { return (schema != null) ? schema.get_boolean ("first-run-completed") : _first_run_completed; }
+            set {
+                if (schema != null) schema.set_boolean ("first-run-completed", value);
+                else _first_run_completed = value;
+            }
+        }
+
+        public string working_folder {
+            owned get { return (schema != null) ? schema.get_string ("working-folder") : _working_folder; }
+            set {
+                if (schema != null) schema.set_string ("working-folder", value);
+                else _working_folder = value;
+            }
+        }
+
+        public signal void appearance_changed ();
+
+        public string app_theme {
+            owned get { return has_key ("app-theme") ? schema.get_string ("app-theme") : _app_theme; }
+            set {
+                if (has_key ("app-theme")) schema.set_string ("app-theme", value);
+                _app_theme = value;
+                appearance_changed ();
+            }
+        }
+
+        public string accent_color {
+            owned get { return has_key ("accent-color") ? schema.get_string ("accent-color") : _accent_color; }
+            set {
+                if (has_key ("accent-color")) schema.set_string ("accent-color", value);
+                _accent_color = value;
+                appearance_changed ();
+            }
+        }
+
+        public string color_palette {
+            owned get { return has_key ("color-palette") ? schema.get_string ("color-palette") : _color_palette; }
+            set {
+                if (has_key ("color-palette")) schema.set_string ("color-palette", value);
+                _color_palette = value;
+                appearance_changed ();
+            }
         }
 
         public string[] recent_files {
-            owned get { return schema.get_strv ("recent-files"); }
-            set { schema.set_strv ("recent-files", value); }
+            owned get { return (schema != null) ? schema.get_strv ("recent-files") : _recent_files; }
+            set {
+                if (schema != null) schema.set_strv ("recent-files", value);
+                else _recent_files = value;
+            }
         }
 
         public static bool history_is_enabled () {

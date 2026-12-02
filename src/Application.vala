@@ -9,6 +9,7 @@ namespace Belfalas {
     public class Application : Adw.Application {
         private bool smoke_test = false;
         private Gee.HashMap<string, Window> uri_registry = new Gee.HashMap<string, Window> ();
+        private Gtk.CssProvider? accent_css_provider = null;
 
         public Application () {
             Object (
@@ -45,7 +46,20 @@ namespace Belfalas {
                     css_provider,
                     Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
                 );
+
+                accent_css_provider = new Gtk.CssProvider ();
+                Gtk.StyleContext.add_provider_for_display (
+                    display,
+                    accent_css_provider,
+                    Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1
+                );
             }
+
+            var settings = Belfalas.Services.Settings.get_default ();
+            settings.appearance_changed.connect (() => apply_saved_color_scheme ());
+            window_added.connect ((w) => {
+                apply_window_theme_classes (w, Belfalas.Services.Settings.get_default ().app_theme == "sepia");
+            });
 
             apply_saved_color_scheme ();
 
@@ -67,34 +81,106 @@ namespace Belfalas {
             prefs_action.activate.connect (() => show_preferences_dialog ());
             add_action (prefs_action);
             set_accels_for_action ("app.preferences", { "<Control>comma" });
+
+            var tour_action = new GLib.SimpleAction ("tour", null);
+            tour_action.activate.connect (() => show_tour_dialog ());
+            add_action (tour_action);
+        }
+
+        public void show_tour_dialog () {
+            var win = active_window as Gtk.Window;
+            var tour = new Belfalas.Widgets.TourDialog ();
+            tour.present (win);
         }
 
         private void apply_saved_color_scheme () {
+            var settings = Belfalas.Services.Settings.get_default ();
             var style_mgr = Adw.StyleManager.get_default ();
-            switch (Belfalas.Services.Settings.get_default ().color_scheme) {
-                case "light":
-                    style_mgr.color_scheme = Adw.ColorScheme.FORCE_LIGHT;
+
+            bool is_sepia = (settings.app_theme == "sepia");
+            string effective_theme = (settings.app_theme != "system") ? settings.app_theme : settings.color_scheme;
+
+            if (is_sepia) {
+                style_mgr.color_scheme = Adw.ColorScheme.FORCE_LIGHT;
+            } else {
+                switch (effective_theme) {
+                    case "light":
+                        style_mgr.color_scheme = Adw.ColorScheme.FORCE_LIGHT;
+                        break;
+                    case "dark":
+                        style_mgr.color_scheme = Adw.ColorScheme.FORCE_DARK;
+                        break;
+                    default:
+                        style_mgr.color_scheme = Adw.ColorScheme.DEFAULT;
+                        break;
+                }
+            }
+
+            foreach (var w in get_windows ()) {
+                apply_window_theme_classes (w, is_sepia);
+            }
+
+            apply_accent_color_css (settings.accent_color);
+        }
+
+        private static void apply_window_theme_classes (Gtk.Window w, bool is_sepia) {
+            if (is_sepia) {
+                if (!w.has_css_class ("belfalas-sepia")) {
+                    w.add_css_class ("belfalas-sepia");
+                }
+            } else {
+                if (w.has_css_class ("belfalas-sepia")) {
+                    w.remove_css_class ("belfalas-sepia");
+                }
+            }
+        }
+
+        private void apply_accent_color_css (string accent_name) {
+            if (accent_css_provider == null) return;
+            string hex;
+            switch (accent_name) {
+                case "teal":
+                    hex = "#2190a4";
                     break;
-                case "dark":
-                    style_mgr.color_scheme = Adw.ColorScheme.FORCE_DARK;
+                case "green":
+                    hex = "#3a944a";
+                    break;
+                case "amber":
+                    hex = "#c88800";
+                    break;
+                case "coral":
+                    hex = "#e66100";
+                    break;
+                case "violet":
+                    hex = "#9141ac";
+                    break;
+                case "slate":
+                    hex = "#6f8396";
                     break;
                 default:
-                    style_mgr.color_scheme = Adw.ColorScheme.DEFAULT;
+                    hex = "#3584e4";
                     break;
             }
+            string css = "@define-color accent_color %s;\n@define-color accent_bg_color %s;\n".printf (hex, hex);
+            accent_css_provider.load_from_string (css);
         }
 
         protected override void activate () {
             var win = active_window as Window;
             if (win == null) {
                 win = new Window (this);
-                new Belfalas.Services.StudioCoordinator (win);
+                win.coordinator = new Belfalas.Services.StudioCoordinator (win);
             }
             win.present ();
 
             if (smoke_test) {
                 GLib.Idle.add (() => {
                     quit ();
+                    return GLib.Source.REMOVE;
+                });
+            } else if (!Belfalas.Services.Settings.get_default ().first_run_completed) {
+                GLib.Idle.add (() => {
+                    show_tour_dialog ();
                     return GLib.Source.REMOVE;
                 });
             }
@@ -114,7 +200,7 @@ namespace Belfalas {
                     target = cur;
                 } else {
                     target = new Window (this);
-                    new Belfalas.Services.StudioCoordinator (target);
+                    target.coordinator = new Belfalas.Services.StudioCoordinator (target);
                 }
 
                 target.open_file (file);
@@ -162,31 +248,57 @@ namespace Belfalas {
         }
 
         public void show_shortcuts_dialog () {
-            var dialog = new Adw.ShortcutsDialog ();
+            var dialog = new Adw.Dialog ();
+            dialog.title = "Keyboard Shortcuts";
+            dialog.content_width = 520;
+            dialog.content_height = 560;
 
-            var file_section = new Adw.ShortcutsSection ("File & Studio");
-            file_section.add (new Adw.ShortcutsItem ("New Presentation", "<Control>n"));
-            file_section.add (new Adw.ShortcutsItem ("Open Presentation", "<Control>o"));
-            file_section.add (new Adw.ShortcutsItem ("Save Presentation", "<Control>s"));
-            file_section.add (new Adw.ShortcutsItem ("Save As", "<Control><Shift>s"));
-            file_section.add (new Adw.ShortcutsItem ("Undo", "<Control>z"));
-            file_section.add (new Adw.ShortcutsItem ("Redo", "<Control><Shift>z"));
-            file_section.add (new Adw.ShortcutsItem ("Preferences", "<Control>comma"));
-            file_section.add (new Adw.ShortcutsItem ("Quit", "<Control>q"));
-            dialog.add (file_section);
+            var toolbar = new Adw.ToolbarView ();
+            toolbar.add_top_bar (new Adw.HeaderBar ());
 
-            var present_section = new Adw.ShortcutsSection ("Presenter Cockpit");
-            present_section.add (new Adw.ShortcutsItem ("Start Presentation", "F5"));
-            present_section.add (new Adw.ShortcutsItem ("Next Slide / Step", "Right space Page_Down"));
-            present_section.add (new Adw.ShortcutsItem ("Previous Slide / Step", "Left Page_Up"));
-            present_section.add (new Adw.ShortcutsItem ("Blackout Screen", "B period"));
-            present_section.add (new Adw.ShortcutsItem ("Whiteout Screen", "W comma"));
-            present_section.add (new Adw.ShortcutsItem ("Toggle Laser Pointer", "L"));
-            present_section.add (new Adw.ShortcutsItem ("Jump to Slide (Presenter)", "G"));
-            present_section.add (new Adw.ShortcutsItem ("Exit Presentation", "Escape"));
-            dialog.add (present_section);
+            var page = new Adw.PreferencesPage ();
 
+            var file_group = new Adw.PreferencesGroup ();
+            file_group.title = "File & Studio";
+            add_shortcut_row (file_group, "New Presentation", "Ctrl+N");
+            add_shortcut_row (file_group, "Open Presentation", "Ctrl+O");
+            add_shortcut_row (file_group, "Save Presentation", "Ctrl+S");
+            add_shortcut_row (file_group, "Save As", "Ctrl+Shift+S");
+            add_shortcut_row (file_group, "Undo", "Ctrl+Z");
+            add_shortcut_row (file_group, "Redo", "Ctrl+Shift+Z");
+            add_shortcut_row (file_group, "Preferences", "Ctrl+,");
+            add_shortcut_row (file_group, "Quit", "Ctrl+Q");
+            page.add (file_group);
+
+            var present_group = new Adw.PreferencesGroup ();
+            present_group.title = "Presenter Cockpit";
+            add_shortcut_row (present_group, "Start Presentation", "F5");
+            add_shortcut_row (present_group, "Next Slide / Step", "Right / Space / PgDn");
+            add_shortcut_row (present_group, "Previous Slide / Step", "Left / PgUp");
+            add_shortcut_row (present_group, "Blackout Screen", "B / .");
+            add_shortcut_row (present_group, "Whiteout Screen", "W / ,");
+            add_shortcut_row (present_group, "Toggle Laser Pointer", "L");
+            add_shortcut_row (present_group, "Jump to Slide (Presenter)", "G");
+            add_shortcut_row (present_group, "Exit Presentation", "Esc");
+            page.add (present_group);
+
+            toolbar.content = page;
+            dialog.child = toolbar;
             dialog.present (active_window);
+        }
+
+        private static void add_shortcut_row (Adw.PreferencesGroup group, string title, string accel) {
+            var row = new Adw.ActionRow ();
+            row.title = title;
+
+            var pill = new Gtk.Label (accel);
+            pill.valign = Gtk.Align.CENTER;
+            pill.add_css_class ("caption");
+            pill.add_css_class ("monospace");
+            pill.add_css_class ("dim-label");
+            row.add_suffix (pill);
+
+            group.add (row);
         }
 
         public void show_preferences_dialog () {
@@ -206,11 +318,64 @@ namespace Belfalas {
             prefs.present (active_window);
         }
 
+        private static void configure_legacy_renderer () {
+            if (GLib.Environment.get_variable ("GSK_RENDERER") != null) {
+                return;
+            }
+            string cpuinfo;
+            try {
+                if (!GLib.FileUtils.get_contents ("/proc/cpuinfo", out cpuinfo)) {
+                    return;
+                }
+            } catch (GLib.FileError e) {
+                return;
+            }
+            if (is_legacy_intel_cpu (cpuinfo)) {
+                string renderer = (Gtk.get_minor_version () >= 14) ? "ngl" : "gl";
+                GLib.Environment.set_variable ("GSK_RENDERER", renderer, false);
+            }
+        }
+
+        private static bool is_legacy_intel_cpu (string cpuinfo) {
+            if (!cpuinfo.contains ("GenuineIntel")) {
+                return false;
+            }
+            int family = -1;
+            int model = -1;
+            foreach (string line in cpuinfo.split ("\n")) {
+                int colon = line.index_of_char (':');
+                if (colon < 0) continue;
+                string key = line.substring (0, colon).strip ();
+                string val = line.substring (colon + 1).strip ();
+                if (key == "cpu family") {
+                    family = int.parse (val);
+                } else if (key == "model") {
+                    model = int.parse (val);
+                } else if (key == "model name") {
+                    string lower = val.down ();
+                    if (lower.contains ("sandy bridge") || lower.contains ("ivy bridge") || lower.contains ("haswell")) {
+                        return true;
+                    }
+                }
+                if (family == 6 && (model == 42 || model == 45 || model == 58 || model == 60 ||
+                                    model == 62 || model == 63 || model == 69 || model == 70)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         public static int main (string[] args) {
             Intl.setlocale (LocaleCategory.ALL, "");
             Intl.bindtextdomain (Config.GETTEXT_PACKAGE, Config.LOCALEDIR);
             Intl.bind_textdomain_codeset (Config.GETTEXT_PACKAGE, "UTF-8");
             Intl.textdomain (Config.GETTEXT_PACKAGE);
+
+            if (!GLib.FileUtils.test ("/.flatpak-info", GLib.FileTest.EXISTS)) {
+                GLib.Environment.set_variable ("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1", false);
+            }
+            configure_legacy_renderer ();
+            GtkSource.init ();
 
             var app = new Application ();
             return app.run (args);

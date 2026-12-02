@@ -1,25 +1,181 @@
 /* Copyright (c) 2026 Belfalas Contributors
  * SPDX-License-Identifier: GPL-3.0-or-later */
 
+/* Eye-Friendly Sepia archival palette */
+.belfalas-sepia {
+  --window-bg-color: #f4efe6;
+  --window-fg-color: #362e26;
+  --view-bg-color: #fbf8f1;
+  --view-fg-color: #362e26;
+  --headerbar-bg-color: #ebe4d6;
+  --headerbar-fg-color: #362e26;
+  --card-bg-color: #faf6ee;
+  --card-fg-color: #362e26;
+  --sidebar-bg-color: #efe9dc;
+  --sidebar-fg-color: #362e26;
+  --secondary-sidebar-bg-color: #efe9dc;
+  --secondary-sidebar-fg-color: #362e26;
+  --dialog-bg-color: #f4efe6;
+  --dialog-fg-color: #362e26;
+  --popover-bg-color: #fbf8f1;
+  --popover-fg-color: #362e26;
+}
+
 /* Neutral recessed stage mat around slides */
 .belfalas-canvas-stage {
-  background-color: #E3E4E8;
+  background-color: #e4e5e9;
+  box-shadow: inset 0 1px 4px alpha(#000000, 0.08);
 }
 
 .belfalas-canvas-stage.dark-stage {
-  background-color: #1C1C1F;
+  background-color: #1a1b1e;
+  box-shadow: inset 0 1px 6px alpha(#000000, 0.34);
 }
 
-/* Slide thumbnail & card framing */
+.belfalas-slide-surface {
+  border-radius: 4px;
+  box-shadow: 0 4px 16px alpha(#000000, 0.16),
+              0 1px 4px alpha(#000000, 0.10);
+}
+
+/* Slide thumbnail & sidebar row framing */
+.belfalas-slide-row {
+  border-radius: 8px;
+  margin: 2px 6px;
+  transition: background-color 150ms ease;
+}
+
 .belfalas-slide-thumb {
   border-radius: 6px;
   border: 1px solid alpha(currentColor, 0.14);
   background-color: var(--view-bg-color);
+  box-shadow: 0 1px 3px alpha(#000000, 0.08);
+  transition: border-color 150ms ease,
+              box-shadow 150ms ease;
+}
+
+.belfalas-slide-row:hover .belfalas-slide-thumb {
+  border-color: alpha(var(--accent-bg-color), 0.55);
+  box-shadow: 0 2px 6px alpha(#000000, 0.12);
 }
 
 .belfalas-slide-row:selected .belfalas-slide-thumb {
   border: 2px solid var(--accent-bg-color);
+  box-shadow: 0 0 0 2px alpha(var(--accent-bg-color), 0.24);
 }
+
+/* Welcome view cards & engine pills */
+.belfalas-capability-card {
+  border-radius: 12px;
+  padding: 14px 16px;
+  background-color: var(--card-bg-color);
+  border: 1px solid alpha(currentColor, 0.08);
+  box-shadow: 0 1px 2px alpha(#000000, 0.04);
+  transition: background-color 150ms ease,
+              border-color 150ms ease,
+              box-shadow 150ms ease;
+}
+
+.belfalas-capability-card:hover {
+  background-color: alpha(var(--window-fg-color), 0.04);
+  border-color: alpha(var(--accent-bg-color), 0.45);
+  box-shadow: 0 3px 10px alpha(#000000, 0.08);
+}
+
+.belfalas-recent-card {
+  border-radius: 12px;
+  padding: 12px;
+  background-color: var(--card-bg-color);
+  border: 1px solid alpha(currentColor, 0.08);
+  box-shadow: 0 1px 2px alpha(#000000, 0.04);
+  transition: background-color 150ms ease,
+              border-color 150ms ease,
+              box-shadow 150ms ease;
+}
+
+.belfalas-recent-card:hover {
+  background-color: alpha(var(--window-fg-color), 0.05);
+  border-color: alpha(var(--accent-bg-color), 0.45);
+  box-shadow: 0 3px 10px alpha(#000000, 0.08);
+}
+
+.belfalas-engine-pill {
+  border-radius: 9999px;
+  padding: 2px 9px;
+  font-size: 0.78em;
+  font-weight: 600;
+  background-color: alpha(var(--accent-bg-color), 0.14);
+  color: var(--accent-color);
+  border: 1px solid alpha(var(--accent-bg-color), 0.25);
+}
+
+.belfalas-status-pill {
+  border-radius: 9999px;
+  padding: 3px 10px;
+  font-size: 0.82em;
+  font-weight: 600;
+  background-color: alpha(currentColor, 0.08);
+}
+
+.belfalas-status-pill.success {
+  background-color: alpha(var(--success-color), 0.14);
+}
+
+/* Template chooser cards */
+.belfalas-template-card {
+  border-radius: 12px;
+  padding: 10px;
+  background-color: var(--card-bg-color);
+  border: 1px solid alpha(currentColor, 0.10);
+  transition: border-color 150ms ease,
+              box-shadow 150ms ease,
+              background-color 150ms ease;
+}
+
+.belfalas-template-card:hover {
+  border-color: alpha(var(--accent-bg-color), 0.50);
+  box-shadow: 0 2px 8px alpha(#000000, 0.08);
+}
+
+.belfalas-template-card:checked {
+  border: 2px solid var(--accent-bg-color);
+  padding: 9px;
+  background-color: alpha(var(--accent-bg-color), 0.08);
+  box-shadow: 0 2px 10px alpha(var(--accent-bg-color), 0.18);
+}
+
+/* Preferences circular accent swatches */
+button.belfalas-accent-dot {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  margin: 2px;
+  border-radius: 9999px;
+  border: none;
+  background-image: none;
+  box-shadow: inset 0 0 0 1px alpha(#000000, 0.18);
+  transition: box-shadow 150ms ease,
+              transform 150ms ease;
+}
+
+button.belfalas-accent-dot:hover {
+  transform: scale(1.08);
+  box-shadow: inset 0 0 0 1px alpha(#000000, 0.24),
+              0 0 0 2px alpha(var(--window-fg-color), 0.18);
+}
+
+button.belfalas-accent-dot:checked {
+  box-shadow: 0 0 0 2px var(--card-bg-color),
+              0 0 0 4px var(--accent-bg-color);
+}
+
+button.belfalas-accent-dot.accent-blue { background-color: #3584e4; }
+button.belfalas-accent-dot.accent-teal { background-color: #2190a4; }
+button.belfalas-accent-dot.accent-green { background-color: #3a944a; }
+button.belfalas-accent-dot.accent-amber { background-color: #c88800; }
+button.belfalas-accent-dot.accent-coral { background-color: #e65b50; }
+button.belfalas-accent-dot.accent-violet { background-color: #9141ac; }
+button.belfalas-accent-dot.accent-slate { background-color: #6f8396; }
 
 /* Color & gradient swatch buttons */
 .belfalas-color-button {
@@ -45,36 +201,23 @@
 }
 
 .wcag-aaa {
-  background-color: #26A269;
-  color: #FFFFFF;
+  background-color: #26a269;
+  color: #ffffff;
 }
 
 .wcag-aa {
-  background-color: #1C71D8;
-  color: #FFFFFF;
+  background-color: #1c71d8;
+  color: #ffffff;
 }
 
 .wcag-large {
-  background-color: #E5A50A;
-  color: #1A1A1A;
+  background-color: #e5a50a;
+  color: #1a1a1a;
 }
 
 .wcag-low {
-  background-color: #C01C28;
-  color: #FFFFFF;
-}
-
-/* Welcome view recent cards */
-.belfalas-recent-card {
-  border-radius: 12px;
-  padding: 12px;
-  background-color: var(--card-bg-color);
-}
-
-/* Template chooser cards */
-.belfalas-template-card {
-  border-radius: 12px;
-  padding: 10px;
+  background-color: #c01c28;
+  color: #ffffff;
 }
 
 /* Presenter Cockpit */

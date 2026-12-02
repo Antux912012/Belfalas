@@ -9,6 +9,21 @@ namespace Belfalas.Widgets {
         public signal void stage_appearance_changed ();
         public signal void editor_settings_changed ();
 
+        private struct AccentSwatch {
+            public string id;
+            public string label;
+        }
+
+        private const AccentSwatch[] ACCENT_SWATCHES = {
+            { "blue", "Blue" },
+            { "teal", "Teal" },
+            { "green", "Green" },
+            { "amber", "Amber" },
+            { "coral", "Coral" },
+            { "violet", "Violet" },
+            { "slate", "Slate" }
+        };
+
         public PreferencesDialog () {
             Object (title: "Preferences");
         }
@@ -26,30 +41,106 @@ namespace Belfalas.Widgets {
 
             var scheme_row = new Adw.ComboRow ();
             scheme_row.title = "Color Scheme";
-            scheme_row.model = new Gtk.StringList ({ "Follow System", "Light", "Dark" });
-            switch (settings.color_scheme) {
-                case "light": scheme_row.selected = 1; break;
-                case "dark": scheme_row.selected = 2; break;
-                default: scheme_row.selected = 0; break;
+            scheme_row.subtitle = "Choose the interface appearance";
+            scheme_row.model = new Gtk.StringList ({
+                "Follow System",
+                "Light",
+                "Eye-Friendly Sepia",
+                "Dark"
+            });
+
+            string active_theme = settings.app_theme;
+            if (active_theme == "system" && settings.color_scheme != "system") {
+                active_theme = settings.color_scheme;
             }
+            switch (active_theme) {
+                case "light":
+                    scheme_row.selected = 1;
+                    break;
+                case "sepia":
+                    scheme_row.selected = 2;
+                    break;
+                case "dark":
+                    scheme_row.selected = 3;
+                    break;
+                default:
+                    scheme_row.selected = 0;
+                    break;
+            }
+
             scheme_row.notify["selected"].connect (() => {
                 var style_mgr = Adw.StyleManager.get_default ();
                 switch (scheme_row.selected) {
                     case 1:
+                        settings.app_theme = "light";
                         settings.color_scheme = "light";
                         style_mgr.color_scheme = Adw.ColorScheme.FORCE_LIGHT;
                         break;
                     case 2:
+                        settings.app_theme = "sepia";
+                        settings.color_scheme = "light";
+                        style_mgr.color_scheme = Adw.ColorScheme.FORCE_LIGHT;
+                        break;
+                    case 3:
+                        settings.app_theme = "dark";
                         settings.color_scheme = "dark";
                         style_mgr.color_scheme = Adw.ColorScheme.FORCE_DARK;
                         break;
                     default:
+                        settings.app_theme = "system";
                         settings.color_scheme = "system";
                         style_mgr.color_scheme = Adw.ColorScheme.DEFAULT;
                         break;
                 }
+                stage_appearance_changed ();
             });
             theme_group.add (scheme_row);
+
+            var accent_row = new Adw.ActionRow ();
+            accent_row.title = "Accent Color";
+            accent_row.subtitle = "Highlight color for active controls and selections";
+
+            var dot_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
+            dot_box.valign = Gtk.Align.CENTER;
+
+            string current_accent = settings.accent_color;
+            Gtk.ToggleButton? leader = null;
+            bool matched_accent = false;
+
+            foreach (var swatch in ACCENT_SWATCHES) {
+                var dot = new Gtk.ToggleButton ();
+                dot.add_css_class ("belfalas-accent-dot");
+                dot.add_css_class ("accent-" + swatch.id);
+                dot.tooltip_text = swatch.label;
+                dot.valign = Gtk.Align.CENTER;
+                dot.halign = Gtk.Align.CENTER;
+
+                if (leader == null) {
+                    leader = dot;
+                } else {
+                    dot.set_group (leader);
+                }
+
+                if (current_accent == swatch.id) {
+                    dot.active = true;
+                    matched_accent = true;
+                }
+
+                string swatch_id = swatch.id;
+                dot.toggled.connect (() => {
+                    if (dot.active && settings.accent_color != swatch_id) {
+                        settings.accent_color = swatch_id;
+                        stage_appearance_changed ();
+                    }
+                });
+                dot_box.append (dot);
+            }
+            if (!matched_accent && leader != null) {
+                leader.active = true;
+            }
+
+            accent_row.add_suffix (dot_box);
+            theme_group.add (accent_row);
 
             var dark_stage_row = new Adw.SwitchRow ();
             dark_stage_row.title = "Dark Stage Backdrop";
@@ -77,7 +168,8 @@ namespace Belfalas.Widgets {
             var font_dialog = new Gtk.FontDialog ();
             var font_btn = new Gtk.FontDialogButton (font_dialog);
             font_btn.valign = Gtk.Align.CENTER;
-            font_btn.font_desc = Pango.FontDescription.from_string (settings.editor_font);
+            string font_str = (settings.editor_font.strip ().length > 0) ? settings.editor_font : "Monospace 11";
+            font_btn.font_desc = Pango.FontDescription.from_string (font_str);
             font_btn.notify["font-desc"].connect (() => {
                 if (font_btn.font_desc != null) {
                     settings.editor_font = font_btn.font_desc.to_string ();

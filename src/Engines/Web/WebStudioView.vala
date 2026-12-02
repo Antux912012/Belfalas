@@ -27,6 +27,7 @@ namespace Belfalas.Engines.Web {
         private bool loading_buffers = false;
         private uint refresh_timeout_id = 0;
         private int current_slide_idx = 0;
+        private ulong dark_notify_id = 0;
 
         public signal void deck_modified ();
 
@@ -89,9 +90,9 @@ namespace Belfalas.Engines.Web {
             editor_stack.vexpand = true;
 
             var lang_mgr = GtkSource.LanguageManager.get_default ();
-            md_buffer = new GtkSource.Buffer.with_language (lang_mgr.get_language ("markdown"));
-            css_buffer = new GtkSource.Buffer.with_language (lang_mgr.get_language ("css"));
-            html_buffer = new GtkSource.Buffer.with_language (lang_mgr.get_language ("html"));
+            md_buffer = create_source_buffer (lang_mgr, "markdown");
+            css_buffer = create_source_buffer (lang_mgr, "css");
+            html_buffer = create_source_buffer (lang_mgr, "html");
 
             md_view = create_source_view (md_buffer);
             css_view = create_source_view (css_buffer);
@@ -139,7 +140,7 @@ namespace Belfalas.Engines.Web {
             // Sync scheme with Adw.StyleManager.dark
             var style_mgr = Adw.StyleManager.get_default ();
             apply_color_scheme (style_mgr.dark);
-            style_mgr.notify["dark"].connect (() => {
+            dark_notify_id = style_mgr.notify["dark"].connect (() => {
                 apply_color_scheme (style_mgr.dark);
             });
 
@@ -147,6 +148,11 @@ namespace Belfalas.Engines.Web {
             md_buffer.changed.connect (() => on_buffer_changed ());
             css_buffer.changed.connect (() => on_buffer_changed ());
             html_buffer.changed.connect (() => on_buffer_changed ());
+        }
+
+        private static GtkSource.Buffer create_source_buffer (GtkSource.LanguageManager lang_mgr, string lang_id) {
+            var lang = lang_mgr.get_language (lang_id);
+            return (lang != null) ? new GtkSource.Buffer.with_language (lang) : new GtkSource.Buffer (null);
         }
 
         private GtkSource.View create_source_view (GtkSource.Buffer buffer) {
@@ -255,6 +261,10 @@ namespace Belfalas.Engines.Web {
             if (refresh_timeout_id != 0) {
                 GLib.Source.remove (refresh_timeout_id);
                 refresh_timeout_id = 0;
+            }
+            if (dark_notify_id != 0) {
+                Adw.StyleManager.get_default ().disconnect (dark_notify_id);
+                dark_notify_id = 0;
             }
             base.dispose ();
         }

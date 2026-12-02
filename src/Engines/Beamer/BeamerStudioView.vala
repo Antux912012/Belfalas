@@ -28,6 +28,8 @@ namespace Belfalas.Engines.Beamer {
         private GLib.Cancellable? compile_cancellable = null;
         private uint auto_compile_timeout_id = 0;
         private bool loading_buffer = false;
+        private ulong dark_notify_id = 0;
+        private bool is_disposed = false;
 
         public signal void deck_modified ();
         public signal void compiled_pdf_updated ();
@@ -110,7 +112,10 @@ namespace Belfalas.Engines.Beamer {
 
             // Source editor
             var lang_mgr = GtkSource.LanguageManager.get_default ();
-            tex_buffer = new GtkSource.Buffer.with_language (lang_mgr.get_language ("latex"));
+            var tex_lang = lang_mgr.get_language ("latex");
+            tex_buffer = (tex_lang != null)
+                ? new GtkSource.Buffer.with_language (tex_lang)
+                : new GtkSource.Buffer (null);
             undo_context.buffer = tex_buffer;
 
             tex_view = new GtkSource.View.with_buffer (tex_buffer);
@@ -159,7 +164,7 @@ namespace Belfalas.Engines.Beamer {
             // Sync scheme with Adw.StyleManager.dark
             var style_mgr = Adw.StyleManager.get_default ();
             apply_color_scheme (style_mgr.dark);
-            style_mgr.notify["dark"].connect (() => {
+            dark_notify_id = style_mgr.notify["dark"].connect (() => {
                 apply_color_scheme (style_mgr.dark);
             });
 
@@ -269,7 +274,7 @@ namespace Belfalas.Engines.Beamer {
 
             compiler.compile_async.begin (presentation, cancellable, (obj, res) => {
                 var result = compiler.compile_async.end (res);
-                if (cancellable.is_cancelled ()) return;
+                if (is_disposed || cancellable.is_cancelled ()) return;
 
                 compile_btn.sensitive = true;
                 update_diagnostics (result.diagnostics);
@@ -366,7 +371,12 @@ namespace Belfalas.Engines.Beamer {
         }
 
         public override void dispose () {
+            is_disposed = true;
             cancel_pending_compile ();
+            if (dark_notify_id != 0) {
+                Adw.StyleManager.get_default ().disconnect (dark_notify_id);
+                dark_notify_id = 0;
+            }
             compiler.cleanup ();
             base.dispose ();
         }

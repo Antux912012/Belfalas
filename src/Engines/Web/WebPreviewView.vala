@@ -71,9 +71,17 @@ namespace Belfalas.Engines.Web {
 
             var settings = new WebKit.Settings ();
             // WebKitGTK 6.0 only has ALWAYS and NEVER (ON_DEMAND was removed in 6.0)
-            settings.hardware_acceleration_policy = WebKit.HardwareAccelerationPolicy.ALWAYS;
+            string? disable_dmabuf = GLib.Environment.get_variable ("WEBKIT_DISABLE_DMABUF_RENDERER");
+            string? gsk_renderer = GLib.Environment.get_variable ("GSK_RENDERER");
+            bool software_render = (disable_dmabuf != null && disable_dmabuf != "" && disable_dmabuf != "0") ||
+                                   (gsk_renderer != null && gsk_renderer.down () == "cairo");
+            settings.hardware_acceleration_policy = software_render
+                ? WebKit.HardwareAccelerationPolicy.NEVER
+                : WebKit.HardwareAccelerationPolicy.ALWAYS;
             settings.enable_javascript = true;
             settings.enable_developer_extras = false;
+            settings.allow_file_access_from_file_urls = false;
+            settings.allow_universal_access_from_file_urls = false;
 
             web_view = (WebKit.WebView) GLib.Object.new (
                 typeof (WebKit.WebView),
@@ -237,7 +245,11 @@ section.slide img { max-width: 100%%; max-height: 65vh; object-fit: contain; }
         }
 
         public override void dispose () {
-            if (web_view != null) {
+            if (shared_assets == local_assets) {
+                shared_assets = null;
+            }
+            local_assets = null;
+            if (web_view != null && web_view.get_parent () == this) {
                 web_view.unparent ();
             }
             base.dispose ();

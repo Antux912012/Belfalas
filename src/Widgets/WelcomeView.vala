@@ -24,12 +24,12 @@ namespace Belfalas.Widgets {
             scrolled.hscrollbar_policy = Gtk.PolicyType.NEVER;
 
             var clamp = new Adw.Clamp ();
-            clamp.maximum_size = 760;
-            clamp.tightening_threshold = 520;
+            clamp.maximum_size = 820;
+            clamp.tightening_threshold = 540;
             clamp.margin_top = 24;
             clamp.margin_bottom = 32;
-            clamp.margin_start = 16;
-            clamp.margin_end = 16;
+            clamp.margin_start = 24;
+            clamp.margin_end = 24;
 
             var content = new Gtk.Box (Gtk.Orientation.VERTICAL, 24);
             content.valign = Gtk.Align.CENTER;
@@ -56,7 +56,33 @@ namespace Belfalas.Widgets {
             status.child = btn_box;
             content.append (status);
 
-            recent_section = new Gtk.Box (Gtk.Orientation.VERTICAL, 10);
+            // Subtle 3-card studio capability strip
+            var capabilities_flow = new Gtk.FlowBox ();
+            capabilities_flow.selection_mode = Gtk.SelectionMode.NONE;
+            capabilities_flow.min_children_per_line = 1;
+            capabilities_flow.max_children_per_line = 3;
+            capabilities_flow.row_spacing = 12;
+            capabilities_flow.column_spacing = 12;
+            capabilities_flow.homogeneous = true;
+
+            capabilities_flow.append (build_capability_card (
+                "applications-graphics-symbolic",
+                "Visual Canvas",
+                "Arrange text, shapes, and media directly on stage."
+            ));
+            capabilities_flow.append (build_capability_card (
+                "text-x-generic-symbolic",
+                "Markdown & CSS",
+                "Author responsive web decks with live style previews."
+            ));
+            capabilities_flow.append (build_capability_card (
+                "x-office-document-symbolic",
+                "LaTeX Beamer",
+                "Typeset academic and technical slides with PDF output."
+            ));
+            content.append (capabilities_flow);
+
+            recent_section = new Gtk.Box (Gtk.Orientation.VERTICAL, 12);
             recent_section.visible = false;
 
             var recent_header = new Gtk.Label ("Recent Presentations");
@@ -68,8 +94,8 @@ namespace Belfalas.Widgets {
             recent_flow.selection_mode = Gtk.SelectionMode.NONE;
             recent_flow.min_children_per_line = 1;
             recent_flow.max_children_per_line = 3;
-            recent_flow.row_spacing = 10;
-            recent_flow.column_spacing = 10;
+            recent_flow.row_spacing = 12;
+            recent_flow.column_spacing = 12;
             recent_flow.homogeneous = true;
             recent_section.append (recent_flow);
 
@@ -81,10 +107,40 @@ namespace Belfalas.Widgets {
             refresh_recent_files ();
         }
 
+        private Gtk.Widget build_capability_card (string icon_name, string title, string caption) {
+            var card_btn = new Gtk.Button ();
+            card_btn.add_css_class ("card");
+            card_btn.add_css_class ("belfalas-capability-card");
+            card_btn.clicked.connect (() => new_presentation_requested ());
+
+            var inner = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
+
+            var top = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
+            var icon = new Gtk.Image.from_icon_name (icon_name);
+            icon.add_css_class ("accent");
+            top.append (icon);
+
+            var title_lbl = new Gtk.Label (title);
+            title_lbl.add_css_class ("heading");
+            title_lbl.xalign = 0.0f;
+            title_lbl.ellipsize = Pango.EllipsizeMode.END;
+            top.append (title_lbl);
+
+            var cap_lbl = new Gtk.Label (caption);
+            cap_lbl.add_css_class ("caption");
+            cap_lbl.add_css_class ("dim-label");
+            cap_lbl.xalign = 0.0f;
+            cap_lbl.wrap = true;
+            cap_lbl.lines = 2;
+
+            inner.append (top);
+            inner.append (cap_lbl);
+            card_btn.child = inner;
+            return card_btn;
+        }
+
         public void refresh_recent_files () {
-            while (recent_flow.get_first_child () != null) {
-                recent_flow.remove (recent_flow.get_first_child ());
-            }
+            recent_flow.remove_all ();
 
             if (!Belfalas.Services.Settings.history_is_enabled ()) {
                 recent_section.visible = false;
@@ -94,22 +150,36 @@ namespace Belfalas.Widgets {
             string[] recents = Belfalas.Services.Settings.get_default ().recent_files;
             int shown = 0;
             foreach (string uri in recents) {
-                if (uri.strip ().length == 0) continue;
-                var file = GLib.File.new_for_uri (uri);
-                string name = file.get_basename () ?? uri;
+                string clean_uri = uri.strip ();
+                if (clean_uri.length == 0) continue;
+
+                var file = GLib.File.new_for_uri (clean_uri);
+                string name = file.get_basename () ?? clean_uri;
                 string? path = file.get_path ();
-                string subtitle = (path != null) ? Path.get_dirname (path) : uri;
+                string subtitle = (path != null) ? Path.get_dirname (path) : clean_uri;
 
                 var card_btn = new Gtk.Button ();
                 card_btn.add_css_class ("card");
                 card_btn.add_css_class ("belfalas-recent-card");
-                card_btn.tooltip_text = path ?? uri;
+                card_btn.tooltip_text = path ?? clean_uri;
 
-                var inner = new Gtk.Box (Gtk.Orientation.VERTICAL, 4);
+                var inner = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
+
+                var top = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
                 var title_lbl = new Gtk.Label (name);
                 title_lbl.add_css_class ("heading");
+                title_lbl.hexpand = true;
                 title_lbl.xalign = 0.0f;
                 title_lbl.ellipsize = Pango.EllipsizeMode.END;
+                top.append (title_lbl);
+
+                string ext = extract_extension_badge (name);
+                if (ext.length > 0) {
+                    var pill = new Gtk.Label (ext);
+                    pill.add_css_class ("belfalas-engine-pill");
+                    pill.valign = Gtk.Align.CENTER;
+                    top.append (pill);
+                }
 
                 var sub_lbl = new Gtk.Label (subtitle);
                 sub_lbl.add_css_class ("caption");
@@ -117,11 +187,11 @@ namespace Belfalas.Widgets {
                 sub_lbl.xalign = 0.0f;
                 sub_lbl.ellipsize = Pango.EllipsizeMode.START;
 
-                inner.append (title_lbl);
+                inner.append (top);
                 inner.append (sub_lbl);
                 card_btn.child = inner;
 
-                string target_uri = uri;
+                string target_uri = clean_uri;
                 card_btn.clicked.connect (() => recent_file_activated (target_uri));
 
                 recent_flow.append (card_btn);
@@ -130,6 +200,12 @@ namespace Belfalas.Widgets {
             }
 
             recent_section.visible = shown > 0;
+        }
+
+        private string extract_extension_badge (string filename) {
+            int dot = filename.last_index_of_char ('.');
+            if (dot <= 0 || dot >= filename.length - 1) return "";
+            return filename.substring (dot + 1).up ();
         }
     }
 }

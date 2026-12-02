@@ -113,6 +113,7 @@ section.slide img { max-width: 100%; max-height: 65vh; object-fit: contain; }
 
                     var print_op = new WebKit.PrintOperation (web_view);
                     var print_settings = new Gtk.PrintSettings ();
+                    print_settings.set_printer ("Print to File");
                     print_settings.set (Gtk.PRINT_SETTINGS_OUTPUT_FILE_FORMAT, "pdf");
                     print_settings.set (Gtk.PRINT_SETTINGS_OUTPUT_URI, dest.get_uri ());
                     print_settings.set_print_pages (Gtk.PrintPages.ALL);
@@ -137,7 +138,11 @@ section.slide img { max-width: 100%; max-height: 65vh; object-fit: contain; }
                         export_err = err;
                         loop.quit ();
                     });
-                    print_op.print ();
+                    if (FileUtils.test ("/.flatpak-info", FileTest.EXISTS) && parent != null) {
+                        print_op.run_dialog (parent);
+                    } else {
+                        print_op.print ();
+                    }
                 }
             });
 

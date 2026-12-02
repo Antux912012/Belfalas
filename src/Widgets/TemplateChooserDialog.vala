@@ -37,30 +37,17 @@ namespace Belfalas.Widgets {
             "technical-mono"
         };
 
-        private const string[] WEB_TEMPLATE_LABELS = {
-            "Obsidian Studio",
-            "Clean Swiss",
-            "Warm Monograph",
-            "Technical Mono"
-        };
-
         private const string[] BEAMER_TEMPLATES = {
             "clean-academic",
             "classic-madrid",
             "dark-technical"
         };
 
-        private const string[] BEAMER_TEMPLATE_LABELS = {
-            "Clean Academic",
-            "Classic Madrid",
-            "Dark Technical"
-        };
-
         public TemplateChooserDialog () {
             Object (
                 title: "New Presentation",
-                content_width: 680,
-                content_height: 540
+                content_width: 700,
+                content_height: 560
             );
         }
 
@@ -83,7 +70,7 @@ namespace Belfalas.Widgets {
 
             toolbar_view.add_top_bar (header);
 
-            var root = new Gtk.Box (Gtk.Orientation.VERTICAL, 16);
+            var root = new Gtk.Box (Gtk.Orientation.VERTICAL, 12);
             root.margin_top = 16;
             root.margin_bottom = 16;
             root.margin_start = 16;
@@ -93,7 +80,7 @@ namespace Belfalas.Widgets {
             switcher.stack = engine_stack;
 
             engine_stack.add_titled_with_icon (
-                build_engine_description ("Design slides directly with text, shapes, and images."),
+                build_canvas_options (),
                 "canvas",
                 "Visual Canvas",
                 "applications-graphics-symbolic"
@@ -117,6 +104,7 @@ namespace Belfalas.Widgets {
             var options_group = new Adw.PreferencesGroup ();
             aspect_row = new Adw.ComboRow ();
             aspect_row.title = "Aspect Ratio";
+            aspect_row.subtitle = "Stage proportions for slides and export";
             var ar_model = new Gtk.StringList (null);
             foreach (var ar in ASPECT_OPTIONS) {
                 ar_model.append (ar.display_name ());
@@ -126,10 +114,11 @@ namespace Belfalas.Widgets {
             options_group.add (aspect_row);
             root.append (options_group);
 
-            // 6 built-in ThemePreset cards
+            // ThemePreset cards
             var theme_label = new Gtk.Label ("Theme Preset");
             theme_label.add_css_class ("heading");
             theme_label.xalign = 0.0f;
+            theme_label.margin_top = 4;
             root.append (theme_label);
 
             var scrolled = new Gtk.ScrolledWindow ();
@@ -140,8 +129,8 @@ namespace Belfalas.Widgets {
             flow.selection_mode = Gtk.SelectionMode.NONE;
             flow.min_children_per_line = 2;
             flow.max_children_per_line = 3;
-            flow.row_spacing = 10;
-            flow.column_spacing = 10;
+            flow.row_spacing = 12;
+            flow.column_spacing = 12;
             flow.homogeneous = true;
 
             Gtk.ToggleButton? group_leader = null;
@@ -160,20 +149,32 @@ namespace Belfalas.Widgets {
 
                 var vbox = new Gtk.Box (Gtk.Orientation.VERTICAL, 8);
                 var preview = new Gtk.DrawingArea ();
-                preview.set_content_height (68);
+                preview.add_css_class ("belfalas-slide-thumb");
+                preview.overflow = Gtk.Overflow.HIDDEN;
+                preview.set_content_height (70);
                 ThemePreset p_ref = preset;
                 preview.set_draw_func ((area, cr, w, h) => {
                     draw_theme_preview (cr, w, h, p_ref);
                 });
                 vbox.append (preview);
 
+                var meta_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 2);
                 var name_lbl = new Gtk.Label (preset.name);
                 name_lbl.add_css_class ("heading");
                 name_lbl.xalign = 0.0f;
                 name_lbl.ellipsize = Pango.EllipsizeMode.END;
-                vbox.append (name_lbl);
+                meta_box.append (name_lbl);
 
+                var font_lbl = new Gtk.Label (preset.font_heading);
+                font_lbl.add_css_class ("caption");
+                font_lbl.add_css_class ("dim-label");
+                font_lbl.xalign = 0.0f;
+                font_lbl.ellipsize = Pango.EllipsizeMode.END;
+                meta_box.append (font_lbl);
+
+                vbox.append (meta_box);
                 card_btn.child = vbox;
+
                 string pid = preset.id;
                 card_btn.toggled.connect (() => {
                     if (card_btn.active) {
@@ -191,40 +192,61 @@ namespace Belfalas.Widgets {
             this.child = toolbar_view;
         }
 
-        private Gtk.Widget build_engine_description (string text) {
-            var lbl = new Gtk.Label (text);
-            lbl.add_css_class ("dim-label");
-            lbl.xalign = 0.0f;
-            lbl.wrap = true;
-            return lbl;
+        private Gtk.Widget build_canvas_options () {
+            var grp = new Adw.PreferencesGroup ();
+            var row = new Adw.ActionRow ();
+            row.title = "Freeform Visual Stage";
+            row.subtitle = "Design slides directly with text, shapes, gradients, and images";
+            var pill = new Gtk.Label ("Interactive");
+            pill.add_css_class ("belfalas-engine-pill");
+            pill.valign = Gtk.Align.CENTER;
+            row.add_suffix (pill);
+            grp.add (row);
+            return grp;
+        }
+
+        private Gtk.Widget build_combo_options (string[] labels, string row_title, string subtitle, out Adw.ComboRow combo_row) {
+            var grp = new Adw.PreferencesGroup ();
+            combo_row = new Adw.ComboRow ();
+            combo_row.title = row_title;
+            combo_row.subtitle = subtitle;
+            var model = new Gtk.StringList (null);
+            foreach (string label in labels) {
+                model.append (label);
+            }
+            combo_row.model = model;
+            combo_row.selected = 0;
+            grp.add (combo_row);
+            return grp;
         }
 
         private Gtk.Widget build_web_options () {
-            var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 8);
-            box.append (build_engine_description ("Write slides in Markdown with live CSS styling."));
-
-            var grp = new Adw.PreferencesGroup ();
-            web_template_row = new Adw.ComboRow ();
-            web_template_row.title = "Layout Template";
-            web_template_row.model = new Gtk.StringList (WEB_TEMPLATE_LABELS);
-            web_template_row.selected = 0;
-            grp.add (web_template_row);
-            box.append (grp);
-            return box;
+            string[] labels = {
+                "Obsidian Studio",
+                "Clean Swiss",
+                "Warm Monograph",
+                "Technical Mono"
+            };
+            return build_combo_options (
+                labels,
+                "Layout Template",
+                "Write slides in Markdown with live CSS styling",
+                out web_template_row
+            );
         }
 
         private Gtk.Widget build_beamer_options () {
-            var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 8);
-            box.append (build_engine_description ("Author academic and technical decks in LaTeX Beamer."));
-
-            var grp = new Adw.PreferencesGroup ();
-            beamer_template_row = new Adw.ComboRow ();
-            beamer_template_row.title = "Document Template";
-            beamer_template_row.model = new Gtk.StringList (BEAMER_TEMPLATE_LABELS);
-            beamer_template_row.selected = 0;
-            grp.add (beamer_template_row);
-            box.append (grp);
-            return box;
+            string[] labels = {
+                "Clean Academic",
+                "Classic Madrid",
+                "Dark Technical"
+            };
+            return build_combo_options (
+                labels,
+                "Document Template",
+                "Author academic and technical decks in LaTeX Beamer",
+                out beamer_template_row
+            );
         }
 
         private void draw_theme_preview (Cairo.Context cr, int w, int h, ThemePreset preset) {

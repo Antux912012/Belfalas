@@ -13,6 +13,7 @@
   - **Markdown + HTML/CSS Templates:** Live split-pane editor (`GtkSourceView 5`) with `cmark-gfm` (tables, task lists, strikethrough, fenced code), 4 built-in CSS templates, a visual Inspector theme customizer (no brittle regex edits), and CSP-hardened ephemeral `WebKitGTK 6.0` preview + standalone HTML5 & PDF export.
   - **Built-in LaTeX Beamer:** Single-file `main.tex` authoring with `[+ Insert]` snippets, Inspector-managed `belfalas-theme.tex`, sandboxed `pdflatex` compilation (`openin_any=p`, `openout_any=p`, `-no-shell-escape`, `prlimit` caps), clickable log diagnostics, HiDPI `Poppler-GLib` rendering, and embedded `cached.pdf` so Beamer `.belfalas` decks present offline even without TeX Live installed.
 - **Pro Presenter Cockpit:** Multi-monitor `AudienceWindow` + `PresenterWindow` with Current/Next previews, zoomable speaker notes, elapsed `HH:MM:SS` timer + wall clock, `B`/`W` blackout/whiteout, `G` slide jump, and normalized laser pointer (`L`).
+- **<img src="data/icons/ai-elrond.png" width="18" height="18" alt="Elrond AI"/> Elrond AI Companion (Planned / Integrated Icon):** Branded with the official Elrond AI emblem (`data/icons/ai-elrond.png`) for upcoming slide-deck drafting and speaker-note assistance.
 - **Spice-Up Compatibility:** Lossless import of legacy `.spice` presentations into the hardened `.belfalas` ZIP archive format (`libarchive`).
 
 ## Building from Source (Meson)

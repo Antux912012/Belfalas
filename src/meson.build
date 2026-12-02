@@ -65,6 +65,7 @@ belfalas_core_dep = declare_dependency (
 
 engine_shared_sources = files (
     'Services/ExportService.vala',
+    'Services/OfficeInteropService.vala',
     'Engines/Canvas/CanvasRenderer.vala',
     'Engines/Web/WebPreviewView.vala',
     'Engines/Beamer/BeamerCompiler.vala',
@@ -117,6 +118,7 @@ app_sources = files (
     'Widgets/InspectorPanel.vala',
     'Widgets/PresenterNotesBar.vala',
     'Widgets/PreferencesDialog.vala',
+    'Widgets/TourDialog.vala',
     'Widgets/AudienceWindow.vala',
     'Widgets/PresenterWindow.vala',
 )

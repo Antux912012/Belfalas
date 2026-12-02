@@ -20,6 +20,7 @@ namespace Belfalas {
 
         public Presentation? presentation { get; private set; default = null; }
         public HistoryManager history { get; private set; }
+        public GLib.Object? coordinator { get; set; default = null; }
 
         private Adw.ToastOverlay toast_overlay;
         private Adw.OverlaySplitView left_split;
@@ -167,6 +168,7 @@ namespace Belfalas {
             menu.append_section (null, file_sec);
 
             var app_sec = new GLib.Menu ();
+            app_sec.append ("App Tour & Setup", "app.tour");
             app_sec.append ("Preferences", "app.preferences");
             app_sec.append ("Keyboard Shortcuts", "app.shortcuts");
             app_sec.append ("About Belfalas", "app.about");
@@ -490,6 +492,17 @@ namespace Belfalas {
             dialog.present (this);
         }
 
+        public void create_default_presentation (EngineKind engine) {
+            var theme = ThemePreset.get_by_id ("obsidian-studio");
+            string template_id = "";
+            if (engine == EngineKind.WEB_MARKDOWN) {
+                template_id = "obsidian-studio";
+            } else if (engine == EngineKind.LATEX_BEAMER) {
+                template_id = "clean-academic";
+            }
+            create_new_presentation (engine, theme, AspectRatio.RATIO_16_9, template_id);
+        }
+
         private void create_new_presentation (
             EngineKind engine,
             ThemePreset theme,
@@ -538,11 +551,19 @@ namespace Belfalas {
         public void prompt_open_file () {
             var dialog = new Gtk.FileDialog ();
             dialog.title = "Open Presentation";
+            string wf = Belfalas.Services.Settings.get_default ().working_folder;
+            if (wf != "") {
+                dialog.initial_folder = GLib.File.new_for_uri (wf);
+            }
 
             var filter = new Gtk.FileFilter ();
-            filter.name = "Presentations (*.belfalas, *.spice)";
+            filter.name = "All Supported Presentations (*.belfalas, *.spice, *.odp, *.pptx, *.ppt, *.key)";
             filter.add_pattern ("*.belfalas");
             filter.add_pattern ("*.spice");
+            filter.add_pattern ("*.odp");
+            filter.add_pattern ("*.pptx");
+            filter.add_pattern ("*.ppt");
+            filter.add_pattern ("*.key");
 
             var filters = new GLib.ListStore (typeof (Gtk.FileFilter));
             filters.append (filter);
@@ -577,6 +598,18 @@ namespace Belfalas {
                 if (name.has_suffix (".spice")) {
                     pres = SpiceImporter.import_file (file);
                     show_toast ("Imported Spice-Up presentation");
+                } else if (name.has_suffix (".odp")) {
+                    pres = OfficeInteropService.import_odp (file);
+                    show_toast ("Imported OpenDocument (.odp) presentation");
+                } else if (name.has_suffix (".pptx")) {
+                    pres = OfficeInteropService.import_pptx (file);
+                    show_toast ("Imported PowerPoint (.pptx) presentation");
+                } else if (name.has_suffix (".ppt")) {
+                    pres = OfficeInteropService.import_ppt (file);
+                    show_toast ("Imported PowerPoint (.ppt) presentation");
+                } else if (name.has_suffix (".key")) {
+                    pres = OfficeInteropService.import_keynote (file);
+                    show_toast ("Imported Keynote (.key) presentation");
                 } else {
                     var storage = new ArchiveStorage ();
                     pres = storage.load (file);
@@ -598,6 +631,10 @@ namespace Belfalas {
             var dialog = new Gtk.FileDialog ();
             dialog.title = "Save Presentation";
             dialog.initial_name = presentation.suggested_filename;
+            string wf = Belfalas.Services.Settings.get_default ().working_folder;
+            if (wf != "") {
+                dialog.initial_folder = GLib.File.new_for_uri (wf);
+            }
 
             var filter = new Gtk.FileFilter ();
             filter.name = "Belfalas Presentation (*.belfalas)";
@@ -680,6 +717,11 @@ namespace Belfalas {
             });
             alert.present (this);
             return true;
+        }
+
+        public override void dispose () {
+            coordinator = null;
+            base.dispose ();
         }
     }
 }

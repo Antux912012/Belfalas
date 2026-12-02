@@ -2,6 +2,7 @@
 <gresources>
   <gresource prefix="/io/github/belfalas/Belfalas">
     <file>style.css</file>
+    <file>icons/ai-elrond.png</file>
     <file>icons/io.github.belfalas.Belfalas-symbolic.svg</file>
     <file>templates/web/clean-swiss/template.html</file>
     <file>templates/web/clean-swiss/theme.css</file>

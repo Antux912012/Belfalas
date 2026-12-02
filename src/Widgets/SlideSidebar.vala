@@ -14,6 +14,7 @@ namespace Belfalas.Widgets {
         public signal void delete_slide_requested (int index);
 
         private Gtk.ListBox list_box;
+        private Gtk.Label count_lbl;
         private Gtk.MenuButton add_btn;
         private Gtk.PopoverMenu context_menu;
         private GLib.SimpleActionGroup action_group;
@@ -27,9 +28,9 @@ namespace Belfalas.Widgets {
         }
 
         construct {
-            width_request = 200;
+            width_request = 212;
 
-            var header = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
+            var header = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
             header.margin_top = 8;
             header.margin_bottom = 8;
             header.margin_start = 12;
@@ -40,6 +41,13 @@ namespace Belfalas.Widgets {
             title_lbl.hexpand = true;
             title_lbl.xalign = 0.0f;
             header.append (title_lbl);
+
+            count_lbl = new Gtk.Label ("0");
+            count_lbl.add_css_class ("caption");
+            count_lbl.add_css_class ("numeric");
+            count_lbl.add_css_class ("dim-label");
+            count_lbl.valign = Gtk.Align.CENTER;
+            header.append (count_lbl);
 
             append (header);
             append (new Gtk.Separator (Gtk.Orientation.HORIZONTAL));
@@ -62,11 +70,11 @@ namespace Belfalas.Widgets {
             append (new Gtk.Separator (Gtk.Orientation.HORIZONTAL));
 
             // Bottom + Add Slide layout popover
-            var footer = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
+            var footer = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
             footer.margin_top = 8;
             footer.margin_bottom = 8;
-            footer.margin_start = 8;
-            footer.margin_end = 8;
+            footer.margin_start = 12;
+            footer.margin_end = 12;
 
             add_btn = new Gtk.MenuButton ();
             add_btn.hexpand = true;
@@ -78,10 +86,10 @@ namespace Belfalas.Widgets {
 
             var layout_popover = new Gtk.Popover ();
             var layout_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 4);
-            layout_box.margin_top = 6;
-            layout_box.margin_bottom = 6;
-            layout_box.margin_start = 6;
-            layout_box.margin_end = 6;
+            layout_box.margin_top = 8;
+            layout_box.margin_bottom = 8;
+            layout_box.margin_start = 8;
+            layout_box.margin_end = 8;
 
             foreach (var kind in SlideLayoutKind.all ()) {
                 var item_btn = new Gtk.Button.with_label (kind.display_name ());
@@ -164,14 +172,15 @@ namespace Belfalas.Widgets {
 
         public void refresh () {
             suppress_selection = true;
-            while (list_box.get_first_child () != null) {
-                list_box.remove (list_box.get_first_child ());
-            }
+            list_box.remove_all ();
 
             if (presentation == null) {
+                count_lbl.label = "0";
                 suppress_selection = false;
                 return;
             }
+
+            count_lbl.label = "%d".printf (presentation.slides.size);
 
             for (int i = 0; i < presentation.slides.size; i++) {
                 var slide = presentation.slides[i];
@@ -201,21 +210,24 @@ namespace Belfalas.Widgets {
             row.add_css_class ("belfalas-slide-row");
 
             var box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
-            box.margin_top = 6;
-            box.margin_bottom = 6;
+            box.margin_top = 8;
+            box.margin_bottom = 8;
             box.margin_start = 8;
             box.margin_end = 8;
 
             var num_lbl = new Gtk.Label ("%d".printf (idx + 1));
             num_lbl.add_css_class ("caption");
+            num_lbl.add_css_class ("numeric");
             num_lbl.add_css_class ("dim-label");
             num_lbl.width_chars = 2;
             num_lbl.xalign = 1.0f;
             num_lbl.valign = Gtk.Align.START;
+            num_lbl.margin_top = 2;
             box.append (num_lbl);
 
             var thumb = new Gtk.DrawingArea ();
             thumb.add_css_class ("belfalas-slide-thumb");
+            thumb.overflow = Gtk.Overflow.HIDDEN;
             thumb.hexpand = true;
             thumb.set_content_height (84);
             SlideModel s_ref = slide;

@@ -1,7 +1,7 @@
 project (
     'io.github.belfalas.Belfalas',
     'vala', 'c',
-    version: '1.0.0',
+    version: '1.0.1',
     license: 'GPL-3.0-or-later',
     meson_version: '>= 0.59.0',
     default_options: [
@@ -38,7 +38,7 @@ m_dep = cc.find_library ('m', required: false)
 
 # UI dependencies
 gtk_dep = dependency ('gtk4', version: '>= 4.14')
-adw_dep = dependency ('libadwaita-1', version: '>= 1.8')
+adw_dep = dependency ('libadwaita-1', version: '>= 1.5')
 gtksource_dep = dependency ('gtksourceview-5')
 webkit_dep = dependency ('webkitgtk-6.0')
 poppler_dep = dependency ('poppler-glib')
