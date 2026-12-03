@@ -54,8 +54,16 @@ int main (string[] args) {
             ExportService.export_canvas_pdf (pres, dest);
             assert (FileUtils.test (tmp_pdf, FileTest.IS_REGULAR));
 
+            uint8[] pdf_bytes;
+            FileUtils.get_data (tmp_pdf, out pdf_bytes);
+            assert (pdf_bytes.length > 5);
+            assert (pdf_bytes[0] == '%' && pdf_bytes[1] == 'P' && pdf_bytes[2] == 'D' && pdf_bytes[3] == 'F' && pdf_bytes[4] == '-');
+
             var doc = new Poppler.Document.from_file (dest.get_uri (), null);
             assert (doc.get_n_pages () == 2);
+            double pw, ph;
+            doc.get_page (0).get_size (out pw, out ph);
+            assert (Math.fabs ((pw / ph) - (16.0 / 9.0)) < 0.02);
         } catch (GLib.Error e) {
             error ("Canvas PDF export failed: %s", e.message);
         } finally {

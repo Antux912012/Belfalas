@@ -111,9 +111,9 @@ section.slide img { max-width: 100%; max-height: 65vh; object-fit: contain; }
             var preview = new WebPreviewView ();
             var web_view = preview.internal_web_view;
 
-            var loop = new GLib.MainLoop ();
             GLib.Error? export_err = null;
             bool finished_load = false;
+            bool resumed = false;
 
             ulong load_id = 0;
             ulong fail_id = 0;
@@ -123,7 +123,10 @@ section.slide img { max-width: 100%; max-height: 65vh; object-fit: contain; }
                     web_view.disconnect (load_id);
                     web_view.disconnect (fail_id);
                     export_err = err;
-                    loop.quit ();
+                    if (!resumed) {
+                        resumed = true;
+                        export_web_pdf.callback ();
+                    }
                 }
                 return true;
             });
@@ -154,11 +157,17 @@ section.slide img { max-width: 100%; max-height: 65vh; object-fit: contain; }
                     print_op.set_page_setup (page_setup);
 
                     print_op.finished.connect (() => {
-                        loop.quit ();
+                        if (!resumed) {
+                            resumed = true;
+                            export_web_pdf.callback ();
+                        }
                     });
                     print_op.failed.connect ((err) => {
                         export_err = err;
-                        loop.quit ();
+                        if (!resumed) {
+                            resumed = true;
+                            export_web_pdf.callback ();
+                        }
                     });
                     if (FileUtils.test ("/.flatpak-info", FileTest.EXISTS) && parent != null) {
                         print_op.run_dialog (parent);
@@ -169,8 +178,7 @@ section.slide img { max-width: 100%; max-height: 65vh; object-fit: contain; }
             });
 
             preview.load_presentation (pres, 0);
-            loop.run ();
-            preview.dispose ();
+            yield;
 
             if (export_err != null) {
                 throw export_err;

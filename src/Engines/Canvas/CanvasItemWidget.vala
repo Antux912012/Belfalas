@@ -139,6 +139,10 @@ namespace Belfalas.Engines.Canvas {
 
         protected abstract void draw_content (Cairo.Context cr, int width, int height);
 
+        protected void snapshot_children (Gtk.Snapshot snapshot) {
+            base.snapshot (snapshot);
+        }
+
         protected override void snapshot (Gtk.Snapshot snapshot) {
             int w = get_width ();
             int h = get_height ();

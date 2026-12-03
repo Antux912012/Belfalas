@@ -344,47 +344,54 @@ namespace Belfalas {
             if (GLib.Environment.get_variable ("GSK_RENDERER") != null) {
                 return;
             }
-            string cpuinfo;
-            try {
-                if (!GLib.FileUtils.get_contents ("/proc/cpuinfo", out cpuinfo)) {
-                    return;
-                }
-            } catch (GLib.FileError e) {
-                return;
-            }
-            if (is_legacy_intel_cpu (cpuinfo)) {
-                string renderer = (Gtk.get_minor_version () >= 14) ? "ngl" : "gl";
-                GLib.Environment.set_variable ("GSK_RENDERER", renderer, false);
+            if (has_legacy_intel_igpu_only ()) {
+                GLib.Environment.set_variable ("GSK_RENDERER", "ngl", false);
             }
         }
 
-        private static bool is_legacy_intel_cpu (string cpuinfo) {
-            if (!cpuinfo.contains ("GenuineIntel")) {
-                return false;
-            }
-            int family = -1;
-            int model = -1;
-            foreach (string line in cpuinfo.split ("\n")) {
-                int colon = line.index_of_char (':');
-                if (colon < 0) continue;
-                string key = line.substring (0, colon).strip ();
-                string val = line.substring (colon + 1).strip ();
-                if (key == "cpu family") {
-                    family = int.parse (val);
-                } else if (key == "model") {
-                    model = int.parse (val);
-                } else if (key == "model name") {
-                    string lower = val.down ();
-                    if (lower.contains ("sandy bridge") || lower.contains ("ivy bridge") || lower.contains ("haswell")) {
-                        return true;
+        private static bool has_legacy_intel_igpu_only () {
+            bool found_legacy_intel = false;
+            try {
+                var dir = GLib.Dir.open ("/sys/class/drm");
+                string? name;
+                while ((name = dir.read_name ()) != null) {
+                    if (!name.has_prefix ("card") || name.contains ("-")) {
+                        continue;
+                    }
+                    string dev_dir = Path.build_filename ("/sys/class/drm", name, "device");
+                    string vendor_str = "";
+                    string device_str = "";
+                    if (!GLib.FileUtils.get_contents (Path.build_filename (dev_dir, "vendor"), out vendor_str)) {
+                        continue;
+                    }
+                    string vendor = vendor_str.strip ().down ();
+                    // Do not penalize hybrid/discrete AMD (0x1002) or NVIDIA (0x10de) GPUs
+                    if (vendor == "0x1002" || vendor == "0x10de") {
+                        return false;
+                    }
+                    if (vendor == "0x8086" &&
+                        GLib.FileUtils.get_contents (Path.build_filename (dev_dir, "device"), out device_str)) {
+                        uint64 dev_id = 0;
+                        if (uint64.try_parse (device_str.strip (), out dev_id, null, 16) &&
+                            is_legacy_intel_device_id ((uint) dev_id)) {
+                            found_legacy_intel = true;
+                        }
                     }
                 }
-                if (family == 6 && (model == 42 || model == 45 || model == 58 || model == 60 ||
-                                    model == 62 || model == 63 || model == 69 || model == 70)) {
-                    return true;
-                }
+            } catch (GLib.Error e) {
+                return false;
             }
-            return false;
+            return found_legacy_intel;
+        }
+
+        private static bool is_legacy_intel_device_id (uint dev_id) {
+            return (dev_id >= 0x0100 && dev_id <= 0x012f)  // Sandy Bridge
+                || (dev_id >= 0x0150 && dev_id <= 0x016f)  // Ivy Bridge
+                || (dev_id >= 0x0400 && dev_id <= 0x042f)  // Haswell Desktop/Mobile
+                || (dev_id >= 0x0a00 && dev_id <= 0x0a2f)  // Haswell ULT
+                || (dev_id >= 0x0d00 && dev_id <= 0x0d3f)  // Haswell CRW
+                || (dev_id >= 0x0f30 && dev_id <= 0x0f3f)  // Bay Trail
+                || (dev_id >= 0x1600 && dev_id <= 0x163f); // Broadwell
         }
 
         public static int main (string[] args) {

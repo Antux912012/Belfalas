@@ -29,6 +29,11 @@
     <mediatype>application/x-spiceup</mediatype>
   </provides>
   <releases>
+    <release version="1.0.3" date="2026-12-03">
+      <description>
+        <p>GPU/GSK snapshot optimizations, legacy Intel iGPU detection refinement, Vala/C memory safety fixes, async WebKit PDF export, and export test coverage.</p>
+      </description>
+    </release>
     <release version="1.0.2" date="2026-12-03">
       <description>
         <p>Canvas scaling and image caching improvements, GTK4/HIG polish, presenter navigation enhancements, Office interop fixes, and memory lifecycle cleanup.</p>

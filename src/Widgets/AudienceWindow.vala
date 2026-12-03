@@ -11,13 +11,59 @@ namespace Belfalas.Widgets {
         WHITEOUT
     }
 
+    private class LaserOverlayWidget : Gtk.Widget {
+        public bool active = false;
+        public double nx = 0.5;
+        public double ny = 0.5;
+
+        construct {
+            hexpand = true;
+            vexpand = true;
+            can_target = false;
+            visible = false;
+        }
+
+        protected override void snapshot (Gtk.Snapshot snapshot) {
+            if (!active) return;
+            int w = get_width ();
+            int h = get_height ();
+            if (w <= 0 || h <= 0) return;
+
+            float px = (float) (nx.clamp (0.0, 1.0) * (double) w);
+            float py = (float) (ny.clamp (0.0, 1.0) * (double) h);
+
+            var outer_rect = Graphene.Rect () {
+                origin = Graphene.Point () { x = px - 12.0f, y = py - 12.0f },
+                size = Graphene.Size () { width = 24.0f, height = 24.0f }
+            };
+            var outer_rrect = Gsk.RoundedRect ().init_from_rect (outer_rect, 12.0f);
+            snapshot.push_rounded_clip (outer_rrect);
+            snapshot.append_color (
+                Gdk.RGBA () { red = 0.95f, green = 0.12f, blue = 0.12f, alpha = 0.30f },
+                outer_rect
+            );
+            snapshot.pop ();
+
+            var inner_rect = Graphene.Rect () {
+                origin = Graphene.Point () { x = px - 6.0f, y = py - 6.0f },
+                size = Graphene.Size () { width = 12.0f, height = 12.0f }
+            };
+            var inner_rrect = Gsk.RoundedRect ().init_from_rect (inner_rect, 6.0f);
+            snapshot.push_rounded_clip (inner_rrect);
+            snapshot.append_color (
+                Gdk.RGBA () { red = 0.98f, green = 0.15f, blue = 0.15f, alpha = 0.95f },
+                inner_rect
+            );
+            snapshot.pop ();
+        }
+    }
+
     public class AudienceWindow : Gtk.Window {
         public signal void next_requested ();
         public signal void prev_requested ();
         public signal void first_requested ();
         public signal void last_requested ();
         public signal void exit_requested ();
-        public signal void blank_mode_changed (ScreenBlankMode mode);
         public signal void laser_toggled (bool active);
 
         private Gtk.Overlay root_overlay;
@@ -27,12 +73,9 @@ namespace Belfalas.Widgets {
         private bool using_slot_a = true;
 
         private Gtk.DrawingArea blank_overlay;
-        private Gtk.DrawingArea laser_overlay;
+        private LaserOverlayWidget laser_overlay;
 
         private ScreenBlankMode blank_mode = ScreenBlankMode.NORMAL;
-        private bool laser_active = false;
-        private double laser_nx = 0.5;
-        private double laser_ny = 0.5;
 
         private uint idle_cursor_source = 0;
         private uint inhibit_cookie = 0;
@@ -92,25 +135,8 @@ namespace Belfalas.Widgets {
             });
             root_overlay.add_overlay (blank_overlay);
 
-            // Non-interactive laser dot overlay (Haswell-friendly)
-            laser_overlay = new Gtk.DrawingArea ();
-            laser_overlay.hexpand = true;
-            laser_overlay.vexpand = true;
-            laser_overlay.can_target = false;
-            laser_overlay.visible = false;
-            laser_overlay.set_draw_func ((area, cr, w, h) => {
-                if (!laser_active) return;
-                double px = laser_nx.clamp (0.0, 1.0) * w;
-                double py = laser_ny.clamp (0.0, 1.0) * h;
-
-                cr.set_source_rgba (0.95, 0.12, 0.12, 0.30);
-                cr.arc (px, py, 12.0, 0, 2.0 * Math.PI);
-                cr.fill ();
-
-                cr.set_source_rgba (0.98, 0.15, 0.15, 0.95);
-                cr.arc (px, py, 6.0, 0, 2.0 * Math.PI);
-                cr.fill ();
-            });
+            // Lightweight GSK laser dot overlay
+            laser_overlay = new LaserOverlayWidget ();
             root_overlay.add_overlay (laser_overlay);
 
             this.child = root_overlay;
@@ -214,8 +240,8 @@ namespace Belfalas.Widgets {
 
                 case Gdk.Key.l:
                 case Gdk.Key.L:
-                    set_laser_visible (!laser_active);
-                    laser_toggled (laser_active);
+                    set_laser_visible (!laser_overlay.active);
+                    laser_toggled (laser_overlay.active);
                     return true;
 
                 case Gdk.Key.Escape:
@@ -231,19 +257,18 @@ namespace Belfalas.Widgets {
             blank_mode = mode;
             blank_overlay.visible = (mode != ScreenBlankMode.NORMAL);
             blank_overlay.queue_draw ();
-            blank_mode_changed (mode);
         }
 
         public void set_laser_visible (bool visible) {
-            laser_active = visible;
+            laser_overlay.active = visible;
             laser_overlay.visible = visible;
             laser_overlay.queue_draw ();
         }
 
         public void set_laser_position (double nx, double ny, bool visible) {
-            laser_nx = nx.clamp (0.0, 1.0);
-            laser_ny = ny.clamp (0.0, 1.0);
-            laser_active = visible;
+            laser_overlay.nx = nx.clamp (0.0, 1.0);
+            laser_overlay.ny = ny.clamp (0.0, 1.0);
+            laser_overlay.active = visible;
             laser_overlay.visible = visible;
             if (visible) {
                 laser_overlay.queue_draw ();

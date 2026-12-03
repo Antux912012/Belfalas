@@ -73,8 +73,10 @@ namespace Belfalas.Engines.Web {
             // WebKitGTK 6.0 only has ALWAYS and NEVER (ON_DEMAND was removed in 6.0)
             string? disable_dmabuf = GLib.Environment.get_variable ("WEBKIT_DISABLE_DMABUF_RENDERER");
             string? gsk_renderer = GLib.Environment.get_variable ("GSK_RENDERER");
+            string? libgl_sw = GLib.Environment.get_variable ("LIBGL_ALWAYS_SOFTWARE");
             bool software_render = (disable_dmabuf != null && disable_dmabuf != "" && disable_dmabuf != "0") ||
-                                   (gsk_renderer != null && gsk_renderer.down () == "cairo");
+                                   (gsk_renderer != null && gsk_renderer.down () == "cairo") ||
+                                   (libgl_sw == "1");
             settings.hardware_acceleration_policy = software_render
                 ? WebKit.HardwareAccelerationPolicy.NEVER
                 : WebKit.HardwareAccelerationPolicy.ALWAYS;
@@ -114,6 +116,13 @@ namespace Belfalas.Engines.Web {
             });
 
             web_view.set_parent (this);
+
+            realize.connect (() => {
+                var native = get_native ();
+                if (native != null && native.get_renderer () is Gsk.CairoRenderer) {
+                    web_view.get_settings ().hardware_acceleration_policy = WebKit.HardwareAccelerationPolicy.NEVER;
+                }
+            });
         }
 
         public void load_presentation (Presentation pres, int slide_index = 0, int build_step = int.MAX) {

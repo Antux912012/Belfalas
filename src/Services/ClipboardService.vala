@@ -156,7 +156,8 @@ namespace Belfalas.Services {
                 var bytes = yield read_mime_bytes_async (clipboard, MIME_BELFALAS_ITEM);
                 if (bytes != null) {
                     unowned uint8[] raw = bytes.get_data ();
-                    var item = deserialize_item ((string) raw, (ssize_t) raw.length);
+                    string json = ((string) raw).ndup (raw.length);
+                    var item = deserialize_item (json, (ssize_t) json.length);
                     if (item != null) {
                         item.x += PASTE_OFFSET;
                         item.y += PASTE_OFFSET;

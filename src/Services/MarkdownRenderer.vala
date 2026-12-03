@@ -19,6 +19,10 @@ namespace Belfalas.Services {
 
     public class MarkdownRenderer : GLib.Object {
         private static bool extensions_registered = false;
+        private static unowned CMarkGfm.SyntaxExtension? ext_table = null;
+        private static unowned CMarkGfm.SyntaxExtension? ext_strikethrough = null;
+        private static unowned CMarkGfm.SyntaxExtension? ext_autolink = null;
+        private static unowned CMarkGfm.SyntaxExtension? ext_tasklist = null;
         private static GLib.Regex? notes_regex = null;
         private static GLib.Regex? script_regex = null;
         private static GLib.Regex? on_attr_regex = null;
@@ -27,6 +31,10 @@ namespace Belfalas.Services {
         private static void ensure_init () {
             if (!extensions_registered) {
                 CMarkGfm.ensure_extensions_registered ();
+                ext_table = CMarkGfm.find_syntax_extension ("table");
+                ext_strikethrough = CMarkGfm.find_syntax_extension ("strikethrough");
+                ext_autolink = CMarkGfm.find_syntax_extension ("autolink");
+                ext_tasklist = CMarkGfm.find_syntax_extension ("tasklist");
                 extensions_registered = true;
             }
             if (notes_regex == null) {
@@ -82,13 +90,10 @@ namespace Belfalas.Services {
             int opts = allow_raw_html ? CMarkGfm.OPT_UNSAFE : CMarkGfm.OPT_DEFAULT;
             var parser = new CMarkGfm.Parser (opts);
 
-            string[] ext_names = { "table", "strikethrough", "autolink", "tasklist" };
-            foreach (string name in ext_names) {
-                unowned CMarkGfm.SyntaxExtension? ext = CMarkGfm.find_syntax_extension (name);
-                if (ext != null) {
-                    parser.attach_syntax_extension (ext);
-                }
-            }
+            if (ext_table != null) parser.attach_syntax_extension (ext_table);
+            if (ext_strikethrough != null) parser.attach_syntax_extension (ext_strikethrough);
+            if (ext_autolink != null) parser.attach_syntax_extension (ext_autolink);
+            if (ext_tasklist != null) parser.attach_syntax_extension (ext_tasklist);
 
             parser.feed (markdown, markdown.length);
             var root = parser.finish ();

@@ -4,15 +4,15 @@
 namespace Belfalas.Engines.Beamer {
 
     public class BeamerPreviewView : Gtk.Widget {
+        private const int MAX_PAGE_CACHE = 16;
+
         private Poppler.Document? document = null;
         private Gee.HashMap<string, Gdk.Texture> page_cache = new Gee.HashMap<string, Gdk.Texture> ();
-        private uint thumb_idle_id = 0;
-        private int thumb_next_index = 0;
+        private Gee.ArrayList<string> page_cache_order = new Gee.ArrayList<string> ();
 
         public int page_count { get; private set; default = 0; }
         public int current_page { get; private set; default = 0; }
 
-        public signal void page_thumbnail_ready (int page_index, Gdk.Texture texture);
         public signal void page_count_changed (int page_count);
 
         construct {
@@ -21,8 +21,8 @@ namespace Belfalas.Engines.Beamer {
         }
 
         public void load_pdf_bytes (GLib.Bytes? pdf_bytes) {
-            cancel_thumbnail_idle ();
             page_cache.clear ();
+            page_cache_order.clear ();
             document = null;
             page_count = 0;
 
@@ -41,7 +41,6 @@ namespace Belfalas.Engines.Beamer {
                 }
                 page_count_changed (page_count);
                 queue_draw ();
-                start_thumbnail_idle ();
             } catch (GLib.Error e) {
                 warning ("Failed to load Poppler PDF: %s", e.message);
                 page_count_changed (0);
@@ -109,36 +108,13 @@ namespace Belfalas.Engines.Beamer {
                 stride
             );
 
-            page_cache[cache_key] = texture;
-            return texture;
-        }
-
-        private void start_thumbnail_idle () {
-            if (document == null || page_count <= 0) return;
-            thumb_next_index = 0;
-            thumb_idle_id = GLib.Idle.add (() => {
-                if (document == null || thumb_next_index >= page_count) {
-                    thumb_idle_id = 0;
-                    return GLib.Source.REMOVE;
-                }
-                int idx = thumb_next_index++;
-                var tex = render_page_texture (idx, 192, 144, 1);
-                if (tex != null) {
-                    page_thumbnail_ready (idx, tex);
-                }
-                if (thumb_next_index >= page_count) {
-                    thumb_idle_id = 0;
-                    return GLib.Source.REMOVE;
-                }
-                return GLib.Source.CONTINUE;
-            });
-        }
-
-        private void cancel_thumbnail_idle () {
-            if (thumb_idle_id != 0) {
-                GLib.Source.remove (thumb_idle_id);
-                thumb_idle_id = 0;
+            if (page_cache.size >= MAX_PAGE_CACHE && page_cache_order.size > 0) {
+                string oldest = page_cache_order.remove_at (0);
+                page_cache.unset (oldest);
             }
+            page_cache[cache_key] = texture;
+            page_cache_order.add (cache_key);
+            return texture;
         }
 
         protected override void snapshot (Gtk.Snapshot snapshot) {
@@ -179,8 +155,8 @@ namespace Belfalas.Engines.Beamer {
         }
 
         public override void dispose () {
-            cancel_thumbnail_idle ();
             page_cache.clear ();
+            page_cache_order.clear ();
             document = null;
             base.dispose ();
         }

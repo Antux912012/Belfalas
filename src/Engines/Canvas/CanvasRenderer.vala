@@ -7,8 +7,19 @@ using Belfalas.Services;
 namespace Belfalas.Engines.Canvas {
 
     public class CanvasRenderer : GLib.Object {
+        private const int MAX_IMAGE_CACHE = 32;
         private static Gee.HashMap<string, Cairo.ImageSurface>? pattern_cache = null;
         private static Gee.HashMap<string, Cairo.ImageSurface>? image_cache = null;
+        private static Gee.ArrayList<string>? image_cache_order = null;
+
+        public static void clear_image_cache () {
+            if (image_cache != null) {
+                image_cache.clear ();
+            }
+            if (image_cache_order != null) {
+                image_cache_order.clear ();
+            }
+        }
 
         public static void render_slide (
             Cairo.Context cr,
@@ -403,7 +414,15 @@ namespace Belfalas.Engines.Canvas {
                     );
                 }
                 surf.mark_dirty ();
+                if (image_cache_order == null) {
+                    image_cache_order = new Gee.ArrayList<string> ();
+                }
+                if (image_cache.size >= MAX_IMAGE_CACHE && image_cache_order.size > 0) {
+                    string oldest = image_cache_order.remove_at (0);
+                    image_cache.unset (oldest);
+                }
                 image_cache[entry.id] = surf;
+                image_cache_order.add (entry.id);
                 return surf;
             } catch (GLib.Error e) {
                 warning ("Failed to render image asset %s: %s", entry.id, e.message);

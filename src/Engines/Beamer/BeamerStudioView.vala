@@ -32,7 +32,6 @@ namespace Belfalas.Engines.Beamer {
         private bool is_disposed = false;
 
         public signal void deck_modified ();
-        public signal void compiled_pdf_updated ();
 
         public BeamerStudioView () {
             Object (orientation: Gtk.Orientation.VERTICAL, spacing: 0);
@@ -283,7 +282,6 @@ namespace Belfalas.Engines.Beamer {
                     error_banner.revealed = false;
                     presentation.beamer_deck.cached_pdf_bytes = result.pdf_bytes;
                     preview_view.load_pdf_bytes (result.pdf_bytes);
-                    compiled_pdf_updated ();
                 } else {
                     error_banner.title = result.error_summary;
                     error_banner.revealed = true;

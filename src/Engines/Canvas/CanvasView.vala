@@ -23,6 +23,8 @@ namespace Belfalas.Engines.Canvas {
         private double drag_orig_y = 0.0;
         private double drag_orig_w = 0.0;
         private double drag_orig_h = 0.0;
+        private double[]? cached_x_snap_targets = null;
+        private double[]? cached_y_snap_targets = null;
 
         private SlideModel? _slide = null;
         public Presentation? presentation { get; set; default = null; }
@@ -184,6 +186,8 @@ namespace Belfalas.Engines.Canvas {
                     drag_orig_y = w.item.y;
                     drag_orig_w = w.item.width;
                     drag_orig_h = w.item.height;
+                    cached_x_snap_targets = collect_x_snap_targets (w.item);
+                    cached_y_snap_targets = collect_y_snap_targets (w.item);
                 });
 
                 widget.move_updated.connect ((w, dx_px, dy_px) => {
@@ -196,6 +200,8 @@ namespace Belfalas.Engines.Canvas {
                 });
 
                 widget.move_finished.connect ((w, old_x, old_y, old_w, old_h) => {
+                    cached_x_snap_targets = null;
+                    cached_y_snap_targets = null;
                     clear_snap_lines ();
                     double new_x = w.item.x;
                     double new_y = w.item.y;
@@ -257,8 +263,8 @@ namespace Belfalas.Engines.Canvas {
         }
 
         private void apply_move_with_snap (CanvasItemModel item, double raw_x, double raw_y) {
-            var x_targets = collect_x_snap_targets (item);
-            var y_targets = collect_y_snap_targets (item);
+            double[] x_targets = cached_x_snap_targets ?? collect_x_snap_targets (item);
+            double[] y_targets = cached_y_snap_targets ?? collect_y_snap_targets (item);
 
             double best_dx = SNAP_THRESHOLD + 1.0;
             double snapped_x = raw_x;
@@ -354,36 +360,40 @@ namespace Belfalas.Engines.Canvas {
             item.height = h;
         }
 
-        private Gee.ArrayList<double?> collect_x_snap_targets (CanvasItemModel exclude) {
-            var targets = new Gee.ArrayList<double?> ();
-            targets.add (canvas_layout.aspect_ratio.min_x ());
-            targets.add (750.0);
-            targets.add (canvas_layout.aspect_ratio.max_x ());
+        private double[] collect_x_snap_targets (CanvasItemModel exclude) {
+            int max_count = 3 + ((slide != null) ? slide.items.size * 3 : 0);
+            double[] targets = new double[max_count];
+            int idx = 0;
+            targets[idx++] = canvas_layout.aspect_ratio.min_x ();
+            targets[idx++] = 750.0;
+            targets[idx++] = canvas_layout.aspect_ratio.max_x ();
             if (slide != null) {
                 foreach (var other in slide.items) {
                     if (other == exclude) continue;
-                    targets.add (other.x);
-                    targets.add (other.x + other.width / 2.0);
-                    targets.add (other.x + other.width);
+                    targets[idx++] = other.x;
+                    targets[idx++] = other.x + other.width / 2.0;
+                    targets[idx++] = other.x + other.width;
                 }
             }
-            return targets;
+            return targets[0:idx];
         }
 
-        private Gee.ArrayList<double?> collect_y_snap_targets (CanvasItemModel exclude) {
-            var targets = new Gee.ArrayList<double?> ();
-            targets.add (0.0);
-            targets.add (750.0);
-            targets.add (1500.0);
+        private double[] collect_y_snap_targets (CanvasItemModel exclude) {
+            int max_count = 3 + ((slide != null) ? slide.items.size * 3 : 0);
+            double[] targets = new double[max_count];
+            int idx = 0;
+            targets[idx++] = 0.0;
+            targets[idx++] = 750.0;
+            targets[idx++] = 1500.0;
             if (slide != null) {
                 foreach (var other in slide.items) {
                     if (other == exclude) continue;
-                    targets.add (other.y);
-                    targets.add (other.y + other.height / 2.0);
-                    targets.add (other.y + other.height);
+                    targets[idx++] = other.y;
+                    targets[idx++] = other.y + other.height / 2.0;
+                    targets[idx++] = other.y + other.height;
                 }
             }
-            return targets;
+            return targets[0:idx];
         }
 
         private bool handle_image_drop (GLib.File file, double wx, double wy) {
@@ -466,33 +476,39 @@ namespace Belfalas.Engines.Canvas {
                 origin = Graphene.Point () { x = 0.0f, y = 0.0f },
                 size = Graphene.Size () { width = (float) w, height = (float) h }
             };
-            var cr = snapshot.append_cairo (rect);
 
             // Stage background
-            if (_dark_stage) {
-                cr.set_source_rgba (0.118, 0.118, 0.141, 1.0);
-            } else {
-                cr.set_source_rgba (0.910, 0.910, 0.925, 1.0);
-            }
-            cr.paint ();
+            Gdk.RGBA stage_rgba = _dark_stage
+                ? Gdk.RGBA () { red = 0.118f, green = 0.118f, blue = 0.141f, alpha = 1.0f }
+                : Gdk.RGBA () { red = 0.910f, green = 0.910f, blue = 0.925f, alpha = 1.0f };
+            snapshot.append_color (stage_rgba, rect);
 
             // Slide surface
             double sx, sy, sw, sh;
             canvas_layout.get_slide_rect (w, h, out sx, out sy, out sw, out sh);
 
             // Subtle drop shadow
-            cr.save ();
-            cr.rectangle (sx + 2.0, sy + 4.0, sw, sh);
-            cr.set_source_rgba (0.0, 0.0, 0.0, 0.25);
-            cr.fill ();
-            cr.restore ();
+            var shadow_rect = Graphene.Rect () {
+                origin = Graphene.Point () { x = (float) sx + 2.0f, y = (float) sy + 4.0f },
+                size = Graphene.Size () { width = (float) sw, height = (float) sh }
+            };
+            snapshot.append_color (
+                Gdk.RGBA () { red = 0.0f, green = 0.0f, blue = 0.0f, alpha = 0.25f },
+                shadow_rect
+            );
 
+            var slide_rect = Graphene.Rect () {
+                origin = Graphene.Point () { x = (float) sx, y = (float) sy },
+                size = Graphene.Size () { width = (float) sw, height = (float) sh }
+            };
             if (slide != null) {
+                var cr = snapshot.append_cairo (slide_rect);
                 CanvasRenderer.draw_background (cr, slide, sx, sy, sw, sh);
             } else {
-                cr.set_source_rgba (0.22, 0.24, 0.25, 1.0);
-                cr.rectangle (sx, sy, sw, sh);
-                cr.fill ();
+                snapshot.append_color (
+                    Gdk.RGBA () { red = 0.22f, green = 0.24f, blue = 0.25f, alpha = 1.0f },
+                    slide_rect
+                );
             }
 
             // Children (CanvasItemWidgets)
@@ -500,22 +516,24 @@ namespace Belfalas.Engines.Canvas {
 
             // Snap hairlines (#E66100)
             if (has_snap_x || has_snap_y) {
-                var guide_cr = snapshot.append_cairo (rect);
-                guide_cr.set_source_rgba (0.902, 0.380, 0.0, 0.95); // #E66100
-                guide_cr.set_line_width (1.0);
+                var guide_color = Gdk.RGBA () { red = 0.902f, green = 0.380f, blue = 0.0f, alpha = 0.95f };
                 if (has_snap_x) {
                     double gx, gy;
                     canvas_layout.virtual_to_widget (snap_x_virtual, 0.0, out gx, out gy);
-                    guide_cr.move_to (Math.round (gx) + 0.5, sy);
-                    guide_cr.line_to (Math.round (gx) + 0.5, sy + sh);
-                    guide_cr.stroke ();
+                    var vline = Graphene.Rect () {
+                        origin = Graphene.Point () { x = (float) Math.round (gx), y = (float) sy },
+                        size = Graphene.Size () { width = 1.0f, height = (float) sh }
+                    };
+                    snapshot.append_color (guide_color, vline);
                 }
                 if (has_snap_y) {
                     double gx, gy;
                     canvas_layout.virtual_to_widget (0.0, snap_y_virtual, out gx, out gy);
-                    guide_cr.move_to (sx, Math.round (gy) + 0.5);
-                    guide_cr.line_to (sx + sw, Math.round (gy) + 0.5);
-                    guide_cr.stroke ();
+                    var hline = Graphene.Rect () {
+                        origin = Graphene.Point () { x = (float) sx, y = (float) Math.round (gy) },
+                        size = Graphene.Size () { width = (float) sw, height = 1.0f }
+                    };
+                    snapshot.append_color (guide_color, hline);
                 }
             }
         }

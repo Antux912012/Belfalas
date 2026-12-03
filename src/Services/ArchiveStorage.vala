@@ -127,12 +127,10 @@ namespace Belfalas.Services {
             }
 
             var manifest_bytes = entries["manifest.json"];
-            string manifest_str = (string) manifest_bytes.get_data ();
-            // Ensure null-terminated string of exact length
-            manifest_str = manifest_str.substring (0, (long) manifest_bytes.get_size ());
+            string manifest_str = bytes_to_utf8 (manifest_bytes);
 
             var parser = new Json.Parser ();
-            parser.load_from_data (manifest_str, (ssize_t) manifest_bytes.get_size ());
+            parser.load_from_data (manifest_str, (ssize_t) manifest_str.length);
             var root = parser.get_root ();
             if (root == null || root.get_node_type () != Json.NodeType.OBJECT) {
                 throw new StorageError.INVALID_ARCHIVE ("manifest.json root must be a JSON object");

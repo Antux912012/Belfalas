@@ -384,6 +384,9 @@ namespace Belfalas {
         }
 
         public void load_presentation (Presentation pres) {
+            if (this.presentation != null && this.presentation != pres) {
+                Belfalas.Engines.Canvas.CanvasRenderer.clear_image_cache ();
+            }
             this.presentation = pres;
             history.clear ();
 
@@ -708,6 +711,7 @@ namespace Belfalas {
         }
 
         public override void dispose () {
+            Belfalas.Engines.Canvas.CanvasRenderer.clear_image_cache ();
             coordinator = null;
             base.dispose ();
         }

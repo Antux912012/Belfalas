@@ -27,7 +27,7 @@ namespace Belfalas.Widgets {
         private uint timer_source = 0;
 
         private Gtk.TextView notes_view;
-        private Gtk.CssProvider notes_css;
+        private Gtk.CssProvider? notes_css = null;
         private int notes_font_pt = 16;
 
         private Gtk.MenuButton jump_btn;
@@ -291,9 +291,17 @@ namespace Belfalas.Widgets {
             notes_view.left_margin = 12;
             notes_view.right_margin = 12;
             notes_view.add_css_class ("card");
+            notes_view.add_css_class ("presenter-notes");
 
             notes_css = new Gtk.CssProvider ();
-            notes_view.get_style_context ().add_provider (notes_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+            var display = Gdk.Display.get_default ();
+            if (display != null) {
+                Gtk.StyleContext.add_provider_for_display (
+                    display,
+                    notes_css,
+                    Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+                );
+            }
             apply_notes_font ();
 
             notes_scroll.child = notes_view;
@@ -333,6 +341,13 @@ namespace Belfalas.Widgets {
 
         public override void dispose () {
             stop_timer ();
+            if (notes_css != null) {
+                var display = Gdk.Display.get_default ();
+                if (display != null) {
+                    Gtk.StyleContext.remove_provider_for_display (display, notes_css);
+                }
+                notes_css = null;
+            }
             base.dispose ();
         }
 
@@ -349,7 +364,8 @@ namespace Belfalas.Widgets {
         }
 
         private void apply_notes_font () {
-            string css = "textview { font-size: %dpt; }".printf (notes_font_pt);
+            if (notes_css == null) return;
+            string css = "textview.presenter-notes { font-size: %dpt; }".printf (notes_font_pt);
             notes_css.load_from_string (css);
         }
 

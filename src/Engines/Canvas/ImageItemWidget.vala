@@ -8,8 +8,7 @@ namespace Belfalas.Engines.Canvas {
 
     public class ImageItemWidget : CanvasItemWidget {
         private string? cached_asset_id = null;
-        private Cairo.ImageSurface? cached_surface = null;
-        private GLib.Bytes? cached_bytes = null;
+        private Gdk.Texture? cached_texture = null;
         private int cached_w = 0;
         private int cached_h = 0;
 
@@ -19,19 +18,17 @@ namespace Belfalas.Engines.Canvas {
 
         public override void invalidate_cache () {
             cached_asset_id = null;
-            cached_surface = null;
-            cached_bytes = null;
+            cached_texture = null;
             cached_w = 0;
             cached_h = 0;
             base.invalidate_cache ();
         }
 
-        private void ensure_surface () {
-            if (cached_surface != null && cached_asset_id == item.asset_id) {
+        private void ensure_texture () {
+            if (cached_texture != null && cached_asset_id == item.asset_id) {
                 return;
             }
-            cached_surface = null;
-            cached_bytes = null;
+            cached_texture = null;
             cached_asset_id = item.asset_id;
             cached_w = 0;
             cached_h = 0;
@@ -47,17 +44,7 @@ namespace Belfalas.Engines.Canvas {
                 int ih = texture.get_height ();
                 if (iw <= 0 || ih <= 0) return;
 
-                var downloader = new Gdk.TextureDownloader (texture);
-                downloader.set_format (Gdk.MemoryFormat.B8G8R8A8_PREMULTIPLIED);
-                size_t stride;
-                cached_bytes = downloader.download_bytes (out stride);
-                cached_surface = new Cairo.ImageSurface.for_data (
-                    (uchar[]) cached_bytes.get_data (),
-                    Cairo.Format.ARGB32,
-                    iw,
-                    ih,
-                    (int) stride
-                );
+                cached_texture = texture;
                 cached_w = iw;
                 cached_h = ih;
             } catch (GLib.Error e) {
@@ -66,47 +53,67 @@ namespace Belfalas.Engines.Canvas {
         }
 
         protected override void draw_content (Cairo.Context cr, int width, int height) {
-            ensure_surface ();
-            if (cached_surface == null || cached_w <= 0 || cached_h <= 0) {
-                // Draw placeholder frame
-                cr.save ();
-                cr.rectangle (0.0, 0.0, (double) width, (double) height);
-                cr.set_source_rgba (0.5, 0.5, 0.5, 0.25);
-                cr.fill ();
-                cr.restore ();
-                return;
+        }
+
+        protected override void snapshot (Gtk.Snapshot snapshot) {
+            int w = get_width ();
+            int h = get_height ();
+            if (w > 0 && h > 0) {
+                ensure_texture ();
+                var bounds = Graphene.Rect () {
+                    origin = Graphene.Point () { x = 0.0f, y = 0.0f },
+                    size = Graphene.Size () { width = (float) w, height = (float) h }
+                };
+
+                if (cached_texture == null || cached_w <= 0 || cached_h <= 0) {
+                    snapshot.append_color (
+                        Gdk.RGBA () { red = 0.5f, green = 0.5f, blue = 0.5f, alpha = 0.25f },
+                        bounds
+                    );
+                } else {
+                    float pw = (float) w;
+                    float ph = (float) h;
+                    float r = (float) Math.fmin ((double) item.border_radius * scale, Math.fmin ((double) pw, (double) ph) / 2.0);
+
+                    if (r > 0.0f) {
+                        var rrect = Gsk.RoundedRect ().init_from_rect (bounds, r);
+                        snapshot.push_rounded_clip (rrect);
+                    } else {
+                        snapshot.push_clip (bounds);
+                    }
+
+                    double s = (item.fit_mode == ImageFitMode.COVER)
+                        ? Math.fmax ((double) pw / (double) cached_w, (double) ph / (double) cached_h)
+                        : Math.fmin ((double) pw / (double) cached_w, (double) ph / (double) cached_h);
+                    float dw = (float) ((double) cached_w * s);
+                    float dh = (float) ((double) cached_h * s);
+                    float dx = (pw - dw) / 2.0f;
+                    float dy = (ph - dh) / 2.0f;
+
+                    var tex_rect = Graphene.Rect () {
+                        origin = Graphene.Point () { x = dx, y = dy },
+                        size = Graphene.Size () { width = dw, height = dh }
+                    };
+                    snapshot.append_texture (cached_texture, tex_rect);
+                    snapshot.pop ();
+                }
+
+                if (selected) {
+                    var sel_rgba = Gdk.RGBA () { red = 0.208f, green = 0.518f, blue = 0.894f, alpha = 0.9f };
+                    var sel_rrect = Gsk.RoundedRect ().init_from_rect (bounds, 0.0f);
+                    snapshot.append_border (
+                        sel_rrect,
+                        { 1.5f, 1.5f, 1.5f, 1.5f },
+                        { sel_rgba, sel_rgba, sel_rgba, sel_rgba }
+                    );
+                }
             }
 
-            double pw = (double) width;
-            double ph = (double) height;
-            double r = Math.fmin ((double) item.border_radius * scale, Math.fmin (pw, ph) / 2.0);
-
-            cr.save ();
-            if (r > 0.0) {
-                CanvasRenderer.rounded_rect_path (cr, 0.0, 0.0, pw, ph, r);
-            } else {
-                cr.rectangle (0.0, 0.0, pw, ph);
-            }
-            cr.clip ();
-
-            double s = (item.fit_mode == ImageFitMode.COVER)
-                ? Math.fmax (pw / (double) cached_w, ph / (double) cached_h)
-                : Math.fmin (pw / (double) cached_w, ph / (double) cached_h);
-            double dw = (double) cached_w * s;
-            double dh = (double) cached_h * s;
-            double dx = (pw - dw) / 2.0;
-            double dy = (ph - dh) / 2.0;
-
-            cr.translate (dx, dy);
-            cr.scale (s, s);
-            cr.set_source_surface (cached_surface, 0.0, 0.0);
-            cr.paint ();
-            cr.restore ();
+            snapshot_children (snapshot);
         }
 
         public override void dispose () {
-            cached_surface = null;
-            cached_bytes = null;
+            cached_texture = null;
             base.dispose ();
         }
     }

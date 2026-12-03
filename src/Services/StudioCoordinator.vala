@@ -366,10 +366,26 @@ namespace Belfalas.Services {
 
             var display = Gdk.Display.get_default ();
             Gdk.Monitor? external_mon = null;
+            Gdk.Monitor? target_mon = null;
             if (display != null) {
                 var monitors = display.get_monitors ();
                 if (monitors.get_n_items () > 1) {
                     external_mon = monitors.get_item (1) as Gdk.Monitor;
+                    target_mon = external_mon;
+                } else if (monitors.get_n_items () > 0) {
+                    target_mon = monitors.get_item (0) as Gdk.Monitor;
+                }
+            }
+
+            int aud_w = 1920;
+            int aud_h = 1080;
+            int aud_scale = 1;
+            if (target_mon != null) {
+                var geom = target_mon.get_geometry ();
+                aud_scale = target_mon.get_scale_factor ().clamp (1, 4);
+                if (geom.width > 0 && geom.height > 0) {
+                    aud_w = geom.width;
+                    aud_h = geom.height;
                 }
             }
 
@@ -406,7 +422,14 @@ namespace Belfalas.Services {
                     var slide = pres.slides[slide_idx];
                     var steps = slide.get_distinct_build_steps ();
                     int max_step = (step_idx < steps.size) ? steps[step_idx] : int.MAX;
-                    var tex = CanvasRenderer.render_to_texture (slide, pres.assets, 1280, 720, max_step, pres.aspect_ratio);
+                    var tex = CanvasRenderer.render_to_texture (
+                        slide,
+                        pres.assets,
+                        aud_w * aud_scale,
+                        aud_h * aud_scale,
+                        max_step,
+                        pres.aspect_ratio
+                    );
                     audience.set_slide_paintable (tex, slide.transition);
 
                     if (presenter != null) {
@@ -428,7 +451,7 @@ namespace Belfalas.Services {
                         presenter.set_slide_info (slide_idx, web_slides.size, "");
                     }
                 } else if (pres.engine == EngineKind.LATEX_BEAMER && aud_beamer != null && aud_beamer.page_count > 0) {
-                    var tex = aud_beamer.render_page_texture (slide_idx, 1280, 720, 1);
+                    var tex = aud_beamer.render_page_texture (slide_idx, aud_w, aud_h, aud_scale);
                     if (tex != null) audience.set_slide_paintable (tex, SlideTransition.CROSSFADE);
                     if (presenter != null) {
                         Gdk.Texture? next_tex = (slide_idx + 1 < aud_beamer.page_count)

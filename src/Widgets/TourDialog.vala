@@ -14,8 +14,6 @@ namespace Belfalas.Widgets {
         private Adw.ActionRow tex_row;
         private Adw.ActionRow office_row;
 
-        public signal void working_folder_changed (string uri);
-
         public TourDialog () {
             Object (
                 title: "Welcome to Belfalas",
@@ -201,7 +199,6 @@ namespace Belfalas.Widgets {
                             string uri = folder.get_uri ();
                             Belfalas.Services.Settings.get_default ().working_folder = uri;
                             row.subtitle = folder.get_path () ?? uri;
-                            working_folder_changed (uri);
                         }
                     } catch (GLib.Error e) {
                         // Cancelled
