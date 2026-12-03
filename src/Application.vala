@@ -8,6 +8,7 @@ namespace Belfalas {
 
     public class Application : Adw.Application {
         private bool smoke_test = false;
+        private bool smoke_test_canvas = false;
         private Gee.HashMap<string, Window> uri_registry = new Gee.HashMap<string, Window> ();
         private Gtk.CssProvider? accent_css_provider = null;
 
@@ -25,11 +26,23 @@ namespace Belfalas {
                 "Verify application startup and exit",
                 null
             );
+
+            add_main_option (
+                "smoke-test-canvas",
+                0,
+                GLib.OptionFlags.NONE,
+                GLib.OptionArg.NONE,
+                "Create a Canvas presentation, render, and exit",
+                null
+            );
         }
 
         protected override int handle_local_options (GLib.VariantDict options) {
             if (options.contains ("smoke-test")) {
                 smoke_test = true;
+            }
+            if (options.contains ("smoke-test-canvas")) {
+                smoke_test_canvas = true;
             }
             return -1;
         }
@@ -176,6 +189,15 @@ namespace Belfalas {
             if (smoke_test) {
                 GLib.Idle.add (() => {
                     quit ();
+                    return GLib.Source.REMOVE;
+                });
+            } else if (smoke_test_canvas) {
+                GLib.Idle.add (() => {
+                    win.create_default_presentation (Belfalas.Models.EngineKind.CANVAS);
+                    GLib.Timeout.add (250, () => {
+                        quit ();
+                        return GLib.Source.REMOVE;
+                    });
                     return GLib.Source.REMOVE;
                 });
             } else if (!Belfalas.Services.Settings.get_default ().first_run_completed) {

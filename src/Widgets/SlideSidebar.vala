@@ -153,7 +153,7 @@ namespace Belfalas.Widgets {
             menu_model.append ("Delete", "slide.delete");
 
             context_menu = new Gtk.PopoverMenu.from_model (menu_model);
-            context_menu.set_parent (list_box);
+            context_menu.set_parent (this);
             context_menu.has_arrow = true;
         }
 
@@ -246,7 +246,7 @@ namespace Belfalas.Widgets {
                 update_context_actions (context_index);
                 Graphene.Point pt = Graphene.Point () { x = (float) x, y = (float) y };
                 Graphene.Point out_pt;
-                row.compute_point (list_box, pt, out out_pt);
+                row.compute_point (this, pt, out out_pt);
                 Gdk.Rectangle rect = { (int) out_pt.x, (int) out_pt.y, 1, 1 };
                 context_menu.set_pointing_to (rect);
                 context_menu.popup ();
