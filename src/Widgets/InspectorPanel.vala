@@ -117,7 +117,6 @@ namespace Belfalas.Widgets {
         }
 
         construct {
-            width_request = 290;
 
             var header = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
             header.margin_top = 8;

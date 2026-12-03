@@ -29,6 +29,11 @@
     <mediatype>application/x-spiceup</mediatype>
   </provides>
   <releases>
+    <release version="1.0.2" date="2026-12-03">
+      <description>
+        <p>Canvas scaling and image caching improvements, GTK4/HIG polish, presenter navigation enhancements, Office interop fixes, and memory lifecycle cleanup.</p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-11-29">
       <description>
         <p>Initial release of Belfalas presentation studio.</p>

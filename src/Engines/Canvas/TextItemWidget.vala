@@ -127,6 +127,7 @@ namespace Belfalas.Engines.Canvas {
         }
 
         public override void dispose () {
+            commit_edit (true);
             if (edit_scroller != null) {
                 edit_scroller.unparent ();
                 edit_scroller = null;

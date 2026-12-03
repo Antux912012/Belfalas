@@ -5,6 +5,8 @@ using Belfalas.Models;
 using Belfalas.Engines.Canvas;
 
 namespace Belfalas.Services {
+    [CCode (cname = "archive_write_set_format_option")]
+    private extern static Archive.Result archive_write_set_format_option (Archive.Write a, string? m, string o, string? v);
 
     public errordomain OfficeInteropError {
         INVALID_ARCHIVE,
@@ -81,6 +83,9 @@ namespace Belfalas.Services {
             string tmp_path = tmp.get_path ();
             var writer = new Archive.Write ();
             writer.set_format_zip ();
+            if (ordered_names.size > 0 && ordered_names[0] == "mimetype") {
+                archive_write_set_format_option (writer, "zip", "compression", "store");
+            }
             if (writer.open_filename (tmp_path) != Archive.Result.OK) {
                 throw new OfficeInteropError.INVALID_ARCHIVE ("Cannot create output archive");
             }
@@ -93,12 +98,24 @@ namespace Belfalas.Services {
                 entry.set_size ((Archive.int64_t) data.length);
                 entry.set_filetype (Posix.S_IFREG);
                 entry.set_perm (0644);
-                writer.write_header (entry);
+                if (writer.write_header (entry) != Archive.Result.OK) {
+                    writer.close ();
+                    try { tmp.delete (null); } catch (GLib.Error e) {}
+                    throw new OfficeInteropError.INVALID_ARCHIVE ("Cannot write archive header for %s: %s", name, writer.error_string ());
+                }
                 if (data.length > 0) {
-                    writer.write_data (data.get_data ());
+                    ssize_t written = writer.write_data (data.get_data ());
+                    if (written < 0 || (size_t) written != data.length) {
+                        writer.close ();
+                        try { tmp.delete (null); } catch (GLib.Error e) {}
+                        throw new OfficeInteropError.INVALID_ARCHIVE ("Cannot write archive data for %s: %s", name, writer.error_string ());
+                    }
                 }
             }
-            writer.close ();
+            if (writer.close () != Archive.Result.OK) {
+                try { tmp.delete (null); } catch (GLib.Error e) {}
+                throw new OfficeInteropError.INVALID_ARCHIVE ("Cannot finalize archive: %s", writer.error_string ());
+            }
             tmp.move (target, GLib.FileCopyFlags.OVERWRITE, null, null);
         }
 
@@ -123,9 +140,9 @@ namespace Belfalas.Services {
             bool in_textbox = false;
             var text_buf = new StringBuilder ();
 
-            string xml = (string) content_bytes.get_data ();
+            string xml = bytes_to_string (content_bytes);
             int pos = 0;
-            int len = (int) content_bytes.length;
+            int len = xml.length;
             while (pos < len) {
                 int lt = xml.index_of_char ('<', pos);
                 if (lt < 0) break;
@@ -234,13 +251,15 @@ namespace Belfalas.Services {
                             var asset = pres.assets.get_by_id (item.asset_id);
                             if (asset != null) {
                                 string pic_path = "Pictures/" + asset.filename;
+                                string esc_pic = GLib.Markup.escape_text (pic_path);
+                                string esc_mime = GLib.Markup.escape_text (asset.mime_type);
                                 if (!entries.has_key (pic_path)) {
                                     order.add (pic_path);
                                     entries[pic_path] = asset.data;
-                                    manifest.append_printf ("  <manifest:file-entry manifest:full-path=\"%s\" manifest:media-type=\"%s\"/>\n", pic_path, asset.mime_type);
+                                    manifest.append_printf ("  <manifest:file-entry manifest:full-path=\"%s\" manifest:media-type=\"%s\"/>\n", esc_pic, esc_mime);
                                 }
                                 content.append_printf ("<draw:frame svg:x=\"%.2fcm\" svg:y=\"%.2fcm\" svg:width=\"%.2fcm\" svg:height=\"%.2fcm\"><draw:image xlink:href=\"%s\" xlink:type=\"simple\"/></draw:frame>\n",
-                                    x_cm, y_cm, w_cm, h_cm, pic_path);
+                                    x_cm, y_cm, w_cm, h_cm, esc_pic);
                             }
                         }
                     }
@@ -292,7 +311,7 @@ namespace Belfalas.Services {
                 var slide = new SlideModel ();
                 slide.background_color = "#FFFFFF";
                 var sbytes = zip.map[skey];
-                string xml = (string) sbytes.get_data ();
+                string xml = bytes_to_string (sbytes);
 
                 // Collect shape text runs cleanly
                 bool in_t = false;
@@ -300,7 +319,7 @@ namespace Belfalas.Services {
                 int shape_idx = 0;
 
                 int pos = 0;
-                int len = (int) sbytes.length;
+                int len = xml.length;
                 while (pos < len) {
                     int lt = xml.index_of_char ('<', pos);
                     if (lt < 0) break;
@@ -404,6 +423,9 @@ namespace Belfalas.Services {
             order.add ("ppt/slideLayouts/slideLayout1.xml");
             entries["ppt/slideLayouts/slideLayout1.xml"] = new GLib.Bytes ("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" type="blank"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld></p:sldLayout>""".data);
+            order.add ("ppt/slideLayouts/_rels/slideLayout1.xml.rels");
+            entries["ppt/slideLayouts/_rels/slideLayout1.xml.rels"] = new GLib.Bytes ("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>""".data);
             order.add ("ppt/theme/theme1.xml");
             entries["ppt/theme/theme1.xml"] = new GLib.Bytes ("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Belfalas"><a:themeElements><a:clrScheme name="Belfalas"><a:dk1><a:srgbClr val="1E1F24"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="2E3440"/></a:dk2><a:lt2><a:srgbClr val="ECEFF4"/></a:lt2><a:accent1><a:srgbClr val="3584E4"/></a:accent1><a:accent2><a:srgbClr val="33D17A"/></a:accent2><a:accent3><a:srgbClr val="F6D32D"/></a:accent3><a:accent4><a:srgbClr val="FF7800"/></a:accent4><a:accent5><a:srgbClr val="9141AC"/></a:accent5><a:accent6><a:srgbClr val="E01B24"/></a:accent6><a:hlink><a:srgbClr val="3584E4"/></a:hlink><a:folHlink><a:srgbClr val="9141AC"/></a:folHlink></a:clrScheme><a:fontScheme name="Belfalas"><a:majorFont><a:latin typeface="Sans"/></a:majorFont><a:minorFont><a:latin typeface="Sans"/></a:minorFont></a:fontScheme><a:fmtScheme name="Belfalas"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>""".data);
@@ -419,8 +441,17 @@ namespace Belfalas.Services {
                             int64 ey = (int64) (item.y * 4572.0);
                             int64 ew = (int64) double.max (914400.0, item.width * 4572.0);
                             int64 eh = (int64) double.max (457200.0, item.height * 4572.0);
-                            sxml.append_printf ("<p:sp><p:nvSpPr><p:cNvPr id=\"%d\" name=\"Text%d\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"%lld\" y=\"%lld\"/><a:ext cx=\"%lld\" cy=\"%lld\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz=\"%d\"/><a:t>%s</a:t></a:r></a:p></p:txBody></p:sp>\n",
-                                sp_id, sp_id, ex, ey, ew, eh, item.font_size * 100, GLib.Markup.escape_text (item.text));
+                            string[] lines = item.text.split ("\n");
+                            var paras = new StringBuilder ();
+                            foreach (string line in lines) {
+                                paras.append_printf ("<a:p><a:r><a:rPr sz=\"%d\"/><a:t>%s</a:t></a:r></a:p>",
+                                    item.font_size * 100, GLib.Markup.escape_text (line));
+                            }
+                            if (lines.length == 0) {
+                                paras.append_printf ("<a:p><a:r><a:rPr sz=\"%d\"/><a:t></a:t></a:r></a:p>", item.font_size * 100);
+                            }
+                            sxml.append_printf ("<p:sp><p:nvSpPr><p:cNvPr id=\"%d\" name=\"Text%d\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"%lld\" y=\"%lld\"/><a:ext cx=\"%lld\" cy=\"%lld\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>%s</p:txBody></p:sp>\n",
+                                sp_id, sp_id, ex, ey, ew, eh, paras.str);
                             sp_id++;
                         }
                     }
@@ -429,6 +460,10 @@ namespace Belfalas.Services {
                 string path = "ppt/slides/slide%d.xml".printf (i + 1);
                 order.add (path);
                 entries[path] = new GLib.Bytes (sxml.str.data);
+                string rels_path = "ppt/slides/_rels/slide%d.xml.rels".printf (i + 1);
+                order.add (rels_path);
+                entries[rels_path] = new GLib.Bytes ("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>""".data);
             }
 
             write_zip_entries (dest, order, entries);
@@ -580,12 +615,53 @@ namespace Belfalas.Services {
             return tag.substring (start, end - start);
         }
 
+        private static string bytes_to_string (GLib.Bytes bytes) {
+            unowned uint8[] raw = bytes.get_data ();
+            var sb = new StringBuilder.sized (raw.length);
+            foreach (uint8 b in raw) {
+                if (b != 0) {
+                    sb.append_c ((char) b);
+                }
+            }
+            return sb.str;
+        }
+
         private static string unescape_xml (string s) {
-            return s.replace ("&lt;", "<")
-                    .replace ("&gt;", ">")
-                    .replace ("&quot;", "\"")
-                    .replace ("&apos;", "'")
-                    .replace ("&amp;", "&");
+            if (!s.contains ("&")) return s;
+            var sb = new StringBuilder.sized (s.length);
+            int i = 0;
+            int len = s.length;
+            while (i < len) {
+                if (s[i] == '&') {
+                    int semi = s.index_of_char (';', i + 1);
+                    if (semi > i && semi - i <= 10) {
+                        string ent = s.substring (i + 1, semi - i - 1);
+                        if (ent == "lt") { sb.append_c ('<'); i = semi + 1; continue; }
+                        if (ent == "gt") { sb.append_c ('>'); i = semi + 1; continue; }
+                        if (ent == "amp") { sb.append_c ('&'); i = semi + 1; continue; }
+                        if (ent == "quot") { sb.append_c ('"'); i = semi + 1; continue; }
+                        if (ent == "apos") { sb.append_c ('\''); i = semi + 1; continue; }
+                        if (ent.has_prefix ("#x") || ent.has_prefix ("#X")) {
+                            uint64 cp = 0;
+                            if (uint64.try_parse (ent.substring (2), out cp, null, 16) && cp > 0 && cp <= 0x10FFFF) {
+                                sb.append_unichar ((unichar) cp);
+                                i = semi + 1;
+                                continue;
+                            }
+                        } else if (ent.has_prefix ("#")) {
+                            uint64 cp = 0;
+                            if (uint64.try_parse (ent.substring (1), out cp, null, 10) && cp > 0 && cp <= 0x10FFFF) {
+                                sb.append_unichar ((unichar) cp);
+                                i = semi + 1;
+                                continue;
+                            }
+                        }
+                    }
+                }
+                sb.append_c (s[i]);
+                i++;
+            }
+            return sb.str;
         }
 
         private static double parse_odf_len (string? val, double fallback) {

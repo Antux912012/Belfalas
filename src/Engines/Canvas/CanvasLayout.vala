@@ -12,8 +12,9 @@ namespace Belfalas.Engines.Canvas {
         public AspectRatio aspect_ratio { get; set; default = AspectRatio.RATIO_16_9; }
 
         public void compute_metrics (int alloc_w, int alloc_h) {
+            double w = Math.fmax (1.0, (double) alloc_w);
             double h = Math.fmax (1.0, (double) alloc_h);
-            scale = (h / 1500.0) * 0.984;
+            scale = Math.fmin (w / aspect_ratio.virtual_width (), h / 1500.0) * 0.984;
             origin_x = (((double) alloc_w - 1500.0 * scale) / 2.0) + 0.5;
             origin_y = (((double) alloc_h - 1500.0 * scale) / 2.0) + 0.5;
         }

@@ -272,9 +272,6 @@ namespace Belfalas {
             engine_stack = new Gtk.Stack ();
             engine_stack.hexpand = true;
             engine_stack.vexpand = true;
-            engine_stack.add_named (build_engine_placeholder ("Visual Canvas"), "canvas");
-            engine_stack.add_named (build_engine_placeholder ("Markdown & CSS"), "web");
-            engine_stack.add_named (build_engine_placeholder ("LaTeX Beamer"), "beamer");
             center_box.append (engine_stack);
 
             notes_bar = new PresenterNotesBar ();
@@ -309,13 +306,6 @@ namespace Belfalas {
 
             this.content = toolbar_view;
             update_undo_redo_ui ();
-        }
-
-        private Gtk.Widget build_engine_placeholder (string label_text) {
-            var status = new Adw.StatusPage ();
-            status.title = label_text;
-            status.description = "Engine view ready";
-            return status;
         }
 
         private void setup_breakpoints () {
@@ -415,18 +405,16 @@ namespace Belfalas {
             undo_btn.visible = is_canvas;
             redo_btn.visible = is_canvas;
 
-            if (pres.engine == EngineKind.CANVAS) {
-                engine_stack.visible_child_name = "canvas";
-            } else if (pres.engine == EngineKind.WEB_MARKDOWN) {
-                engine_stack.visible_child_name = "web";
-            } else {
-                engine_stack.visible_child_name = "beamer";
-            }
-
             slide_sidebar.set_presentation (pres);
             select_slide (pres.current_slide_index);
             update_title ();
             presentation_loaded (pres);
+
+            string target_name = (pres.engine == EngineKind.CANVAS) ? "canvas"
+                : (pres.engine == EngineKind.WEB_MARKDOWN ? "web" : "beamer");
+            if (engine_stack.get_child_by_name (target_name) != null) {
+                engine_stack.visible_child_name = target_name;
+            }
         }
 
         public void select_slide (int index) {
@@ -621,10 +609,10 @@ namespace Belfalas {
             }
         }
 
-        public void save_presentation (bool save_as) {
+        public void save_presentation (bool save_as, bool close_after_save = false) {
             if (presentation == null) return;
             if (!save_as && presentation.save_file != null) {
-                write_presentation_to_file (presentation.save_file);
+                write_presentation_to_file (presentation.save_file, close_after_save);
                 return;
             }
 
@@ -647,7 +635,7 @@ namespace Belfalas {
                 try {
                     var file = dialog.save.end (res);
                     if (file != null) {
-                        write_presentation_to_file (file);
+                        write_presentation_to_file (file, close_after_save);
                     }
                 } catch (GLib.Error e) {
                     // Cancelled
@@ -655,7 +643,7 @@ namespace Belfalas {
             });
         }
 
-        private void write_presentation_to_file (GLib.File file) {
+        private void write_presentation_to_file (GLib.File file, bool close_after_save = false) {
             if (presentation == null) return;
             try {
                 var storage = new ArchiveStorage ();
@@ -672,6 +660,10 @@ namespace Belfalas {
                 Belfalas.Services.Settings.get_default ().add_recent_file (uri);
                 update_title ();
                 show_toast ("Saved presentation");
+                if (close_after_save) {
+                    force_close = true;
+                    close ();
+                }
             } catch (GLib.Error e) {
                 show_toast ("Save failed: " + e.message);
             }
@@ -708,11 +700,7 @@ namespace Belfalas {
                     force_close = true;
                     close ();
                 } else if (resp == "save") {
-                    save_presentation (false);
-                    if (presentation != null && !presentation.dirty) {
-                        force_close = true;
-                        close ();
-                    }
+                    save_presentation (false, true);
                 }
             });
             alert.present (this);

@@ -73,7 +73,8 @@ namespace Belfalas.Widgets {
             header.title_widget = slide_counter_lbl;
 
             jump_btn = new Gtk.MenuButton ();
-            jump_btn.label = "Jump (G)";
+            jump_btn.label = "Jump";
+            jump_btn.tooltip_text = "Jump to Slide (G)";
             jump_popover = new Gtk.Popover ();
             var jump_scroll = new Gtk.ScrolledWindow ();
             jump_scroll.set_min_content_width (280);
@@ -94,11 +95,13 @@ namespace Belfalas.Widgets {
             jump_btn.popover = jump_popover;
             header.pack_start (jump_btn);
 
-            var blackout_btn = new Gtk.Button.with_label ("Black (B)");
+            var blackout_btn = new Gtk.Button.with_label ("Black");
+            blackout_btn.tooltip_text = "Blackout Screen (B)";
             blackout_btn.clicked.connect (() => blackout_toggled ());
             header.pack_end (blackout_btn);
 
-            var whiteout_btn = new Gtk.Button.with_label ("White (W)");
+            var whiteout_btn = new Gtk.Button.with_label ("White");
+            whiteout_btn.tooltip_text = "Whiteout Screen (W)";
             whiteout_btn.clicked.connect (() => whiteout_toggled ());
             header.pack_end (whiteout_btn);
 
@@ -371,13 +374,23 @@ namespace Belfalas.Widgets {
         private bool on_key_pressed (uint keyval, uint keycode, Gdk.ModifierType state) {
             switch (keyval) {
                 case Gdk.Key.Right:
+                case Gdk.Key.Down:
                 case Gdk.Key.space:
+                case Gdk.Key.Return:
+                case Gdk.Key.KP_Enter:
                 case Gdk.Key.Page_Down:
                     next_requested ();
                     return true;
                 case Gdk.Key.Left:
+                case Gdk.Key.Up:
                 case Gdk.Key.Page_Up:
                     prev_requested ();
+                    return true;
+                case Gdk.Key.Home:
+                    jump_to_slide_requested (0);
+                    return true;
+                case Gdk.Key.End:
+                    jump_to_slide_requested (total_slide_count > 0 ? total_slide_count - 1 : 0);
                     return true;
                 case Gdk.Key.b:
                 case Gdk.Key.B:
@@ -398,7 +411,11 @@ namespace Belfalas.Widgets {
                     jump_popover.popup ();
                     return true;
                 case Gdk.Key.Escape:
-                    exit_requested ();
+                    if (jump_popover.visible) {
+                        jump_popover.popdown ();
+                    } else {
+                        exit_requested ();
+                    }
                     return true;
                 default:
                     return false;

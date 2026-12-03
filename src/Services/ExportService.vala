@@ -80,9 +80,19 @@ section.slide img { max-width: 100%; max-height: 65vh; object-fit: contain; }
   });
 })();
 </script>""";
-            string full_html = html
-                .replace ("</head>", base_css + "\n</head>")
-                .replace ("</body>", nav_script + "\n</body>");
+            string full_html = html;
+            int head_idx = full_html.index_of ("</head>");
+            if (head_idx >= 0) {
+                full_html = full_html.substring (0, head_idx)
+                    + base_css + "\n</head>"
+                    + full_html.substring (head_idx + 7);
+            }
+            int body_idx = full_html.last_index_of ("</body>");
+            if (body_idx >= 0) {
+                full_html = full_html.substring (0, body_idx)
+                    + nav_script + "\n</body>"
+                    + full_html.substring (body_idx + 7);
+            }
 
             dest.replace_contents (
                 full_html.data,
@@ -106,10 +116,22 @@ section.slide img { max-width: 100%; max-height: 65vh; object-fit: contain; }
             bool finished_load = false;
 
             ulong load_id = 0;
+            ulong fail_id = 0;
+            fail_id = web_view.load_failed.connect ((ev, uri, err) => {
+                if (!finished_load) {
+                    finished_load = true;
+                    web_view.disconnect (load_id);
+                    web_view.disconnect (fail_id);
+                    export_err = err;
+                    loop.quit ();
+                }
+                return true;
+            });
             load_id = web_view.load_changed.connect ((ev) => {
                 if (ev == WebKit.LoadEvent.FINISHED && !finished_load) {
                     finished_load = true;
                     web_view.disconnect (load_id);
+                    web_view.disconnect (fail_id);
 
                     var print_op = new WebKit.PrintOperation (web_view);
                     var print_settings = new Gtk.PrintSettings ();

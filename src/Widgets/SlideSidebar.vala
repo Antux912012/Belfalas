@@ -225,17 +225,21 @@ namespace Belfalas.Widgets {
             num_lbl.margin_top = 2;
             box.append (num_lbl);
 
+            AspectRatio ar = (presentation != null) ? presentation.aspect_ratio : AspectRatio.RATIO_16_9;
+            var aspect_frame = new Gtk.AspectFrame (0.5f, 0.5f, (float) ar.to_double (), false);
+            aspect_frame.hexpand = true;
+
             var thumb = new Gtk.DrawingArea ();
             thumb.add_css_class ("belfalas-slide-thumb");
             thumb.overflow = Gtk.Overflow.HIDDEN;
             thumb.hexpand = true;
-            thumb.set_content_height (84);
+            thumb.vexpand = true;
             SlideModel s_ref = slide;
-            AspectRatio ar = (presentation != null) ? presentation.aspect_ratio : AspectRatio.RATIO_16_9;
             thumb.set_draw_func ((area, cr, w, h) => {
                 draw_slide_thumbnail (cr, w, h, s_ref, ar);
             });
-            box.append (thumb);
+            aspect_frame.child = thumb;
+            box.append (aspect_frame);
 
             row.child = box;
 

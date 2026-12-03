@@ -62,6 +62,27 @@ namespace Belfalas.Services {
             bar.append (shape_btn);
             bar.append (img_btn);
 
+            var key_ctrl = new Gtk.EventControllerKey ();
+            key_ctrl.key_pressed.connect ((keyval, keycode, state) => {
+                var focus_w = win.get_focus ();
+                if (focus_w is Gtk.TextView || focus_w is Gtk.Editable) {
+                    return false;
+                }
+                bool ctrl = (state & Gdk.ModifierType.CONTROL_MASK) != 0;
+                if (keyval == Gdk.Key.Delete || keyval == Gdk.Key.BackSpace) {
+                    win.activate_action ("delete-item", null);
+                    return true;
+                } else if (ctrl && (keyval == Gdk.Key.c || keyval == Gdk.Key.C)) {
+                    win.activate_action ("copy-item", null);
+                    return true;
+                } else if (ctrl && (keyval == Gdk.Key.v || keyval == Gdk.Key.V)) {
+                    win.activate_action ("paste-item", null);
+                    return true;
+                }
+                return false;
+            });
+            canvas_view.add_controller (key_ctrl);
+
             canvas_wrapper.append (bar);
             canvas_wrapper.append (canvas_view);
             win.set_engine_view (EngineKind.CANVAS, canvas_wrapper);
@@ -126,13 +147,6 @@ namespace Belfalas.Services {
                 });
             });
             win.add_action (paste_act);
-
-            var app = win.application as Gtk.Application;
-            if (app != null) {
-                app.set_accels_for_action ("win.delete-item", { "Delete" });
-                app.set_accels_for_action ("win.copy-item", { "<Control>c" });
-                app.set_accels_for_action ("win.paste-item", { "<Control>v" });
-            }
         }
 
         private void connect_signals () {
@@ -473,34 +487,94 @@ namespace Belfalas.Services {
                 }
             }
 
+            void go_first () {
+                slide_idx = 0;
+                step_idx = 0;
+                render_current ();
+            }
+
+            void go_last () {
+                int total = 1;
+                if (pres.engine == EngineKind.CANVAS) {
+                    total = pres.slides.size;
+                } else if (pres.engine == EngineKind.WEB_MARKDOWN && web_slides != null) {
+                    total = web_slides.size;
+                } else if (pres.engine == EngineKind.LATEX_BEAMER && aud_beamer != null) {
+                    total = aud_beamer.page_count;
+                }
+                slide_idx = int.max (0, total - 1);
+                step_idx = 0;
+                render_current ();
+            }
+
             bool closed = false;
+            ulong aud_next_id = 0;
+            ulong aud_prev_id = 0;
+            ulong aud_first_id = 0;
+            ulong aud_last_id = 0;
+            ulong aud_exit_id = 0;
+            ulong aud_close_id = 0;
+            ulong aud_laser_id = 0;
+            ulong pres_next_id = 0;
+            ulong pres_prev_id = 0;
+            ulong pres_jump_id = 0;
+            ulong pres_black_id = 0;
+            ulong pres_white_id = 0;
+            ulong pres_laser_id = 0;
+            ulong pres_exit_id = 0;
+            ulong pres_close_id = 0;
+
             void stop_all () {
                 if (closed) return;
                 closed = true;
                 if (inhibit_cookie != 0) app.uninhibit (inhibit_cookie);
+
+                if (aud_next_id != 0) audience.disconnect (aud_next_id);
+                if (aud_prev_id != 0) audience.disconnect (aud_prev_id);
+                if (aud_first_id != 0) audience.disconnect (aud_first_id);
+                if (aud_last_id != 0) audience.disconnect (aud_last_id);
+                if (aud_exit_id != 0) audience.disconnect (aud_exit_id);
+                if (aud_close_id != 0) audience.disconnect (aud_close_id);
+                if (aud_laser_id != 0) audience.disconnect (aud_laser_id);
+
+                if (presenter != null) {
+                    if (pres_next_id != 0) presenter.disconnect (pres_next_id);
+                    if (pres_prev_id != 0) presenter.disconnect (pres_prev_id);
+                    if (pres_jump_id != 0) presenter.disconnect (pres_jump_id);
+                    if (pres_black_id != 0) presenter.disconnect (pres_black_id);
+                    if (pres_white_id != 0) presenter.disconnect (pres_white_id);
+                    if (pres_laser_id != 0) presenter.disconnect (pres_laser_id);
+                    if (pres_exit_id != 0) presenter.disconnect (pres_exit_id);
+                    if (pres_close_id != 0) presenter.disconnect (pres_close_id);
+                    presenter.close ();
+                }
+
                 audience.close ();
-                if (presenter != null) presenter.close ();
+                aud_web = null;
+                aud_beamer = null;
             }
 
-            audience.next_requested.connect (() => go_next ());
-            audience.prev_requested.connect (() => go_prev ());
-            audience.exit_requested.connect (() => stop_all ());
-            audience.close_request.connect (() => { stop_all (); return false; });
+            aud_next_id = audience.next_requested.connect (() => go_next ());
+            aud_prev_id = audience.prev_requested.connect (() => go_prev ());
+            aud_first_id = audience.first_requested.connect (() => go_first ());
+            aud_last_id = audience.last_requested.connect (() => go_last ());
+            aud_exit_id = audience.exit_requested.connect (() => stop_all ());
+            aud_close_id = audience.close_request.connect (() => { stop_all (); return false; });
 
             if (presenter != null) {
-                presenter.next_requested.connect (() => go_next ());
-                presenter.prev_requested.connect (() => go_prev ());
-                presenter.jump_to_slide_requested.connect ((idx) => {
+                pres_next_id = presenter.next_requested.connect (() => go_next ());
+                pres_prev_id = presenter.prev_requested.connect (() => go_prev ());
+                pres_jump_id = presenter.jump_to_slide_requested.connect ((idx) => {
                     slide_idx = idx;
                     step_idx = 0;
                     render_current ();
                 });
-                presenter.blackout_toggled.connect (() => audience.set_blank_mode (ScreenBlankMode.BLACKOUT));
-                presenter.whiteout_toggled.connect (() => audience.set_blank_mode (ScreenBlankMode.WHITEOUT));
-                presenter.laser_moved.connect ((nx, ny, vis) => audience.set_laser_position (nx, ny, vis));
-                audience.laser_toggled.connect ((act) => presenter.sync_laser_toggle (act));
-                presenter.exit_requested.connect (() => stop_all ());
-                presenter.close_request.connect (() => { stop_all (); return false; });
+                pres_black_id = presenter.blackout_toggled.connect (() => audience.set_blank_mode (ScreenBlankMode.BLACKOUT));
+                pres_white_id = presenter.whiteout_toggled.connect (() => audience.set_blank_mode (ScreenBlankMode.WHITEOUT));
+                pres_laser_id = presenter.laser_moved.connect ((nx, ny, vis) => audience.set_laser_position (nx, ny, vis));
+                aud_laser_id = audience.laser_toggled.connect ((act) => presenter.sync_laser_toggle (act));
+                pres_exit_id = presenter.exit_requested.connect (() => stop_all ());
+                pres_close_id = presenter.close_request.connect (() => { stop_all (); return false; });
                 presenter.present ();
             }
 

@@ -114,12 +114,14 @@ namespace Belfalas.Widgets {
             options_group.add (aspect_row);
             root.append (options_group);
 
-            // ThemePreset cards
+            // ThemePreset cards (Canvas only)
+            var theme_section = new Gtk.Box (Gtk.Orientation.VERTICAL, 8);
+            theme_section.vexpand = true;
             var theme_label = new Gtk.Label ("Theme Preset");
             theme_label.add_css_class ("heading");
             theme_label.xalign = 0.0f;
             theme_label.margin_top = 4;
-            root.append (theme_label);
+            theme_section.append (theme_label);
 
             var scrolled = new Gtk.ScrolledWindow ();
             scrolled.vexpand = true;
@@ -186,7 +188,12 @@ namespace Belfalas.Widgets {
             }
 
             scrolled.child = flow;
-            root.append (scrolled);
+            theme_section.append (scrolled);
+            root.append (theme_section);
+
+            engine_stack.notify["visible-child-name"].connect (() => {
+                theme_section.visible = (engine_stack.visible_child_name == "canvas");
+            });
 
             toolbar_view.content = root;
             this.child = toolbar_view;

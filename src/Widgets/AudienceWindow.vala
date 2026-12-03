@@ -14,6 +14,8 @@ namespace Belfalas.Widgets {
     public class AudienceWindow : Gtk.Window {
         public signal void next_requested ();
         public signal void prev_requested ();
+        public signal void first_requested ();
+        public signal void last_requested ();
         public signal void exit_requested ();
         public signal void blank_mode_changed (ScreenBlankMode mode);
         public signal void laser_toggled (bool active);
@@ -139,6 +141,7 @@ namespace Belfalas.Widgets {
 
             close_request.connect (() => {
                 cleanup_presentation_state ();
+                exit_requested ();
                 return false;
             });
         }
@@ -175,14 +178,26 @@ namespace Belfalas.Widgets {
         private bool on_key_pressed (uint keyval, uint keycode, Gdk.ModifierType state) {
             switch (keyval) {
                 case Gdk.Key.Right:
+                case Gdk.Key.Down:
                 case Gdk.Key.space:
+                case Gdk.Key.Return:
+                case Gdk.Key.KP_Enter:
                 case Gdk.Key.Page_Down:
                     next_requested ();
                     return true;
 
                 case Gdk.Key.Left:
+                case Gdk.Key.Up:
                 case Gdk.Key.Page_Up:
                     prev_requested ();
+                    return true;
+
+                case Gdk.Key.Home:
+                    first_requested ();
+                    return true;
+
+                case Gdk.Key.End:
+                    last_requested ();
                     return true;
 
                 case Gdk.Key.b:

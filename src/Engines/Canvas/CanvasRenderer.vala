@@ -8,6 +8,7 @@ namespace Belfalas.Engines.Canvas {
 
     public class CanvasRenderer : GLib.Object {
         private static Gee.HashMap<string, Cairo.ImageSurface>? pattern_cache = null;
+        private static Gee.HashMap<string, Cairo.ImageSurface>? image_cache = null;
 
         public static void render_slide (
             Cairo.Context cr,
@@ -149,50 +150,34 @@ namespace Belfalas.Engines.Canvas {
             }
             if (entry == null) return;
 
-            try {
-                var texture = Gdk.Texture.from_bytes (entry.data);
-                int iw = texture.get_width ();
-                int ih = texture.get_height ();
-                if (iw <= 0 || ih <= 0) return;
+            var img_surf = get_image_surface (entry);
+            if (img_surf == null) return;
+            int iw = img_surf.get_width ();
+            int ih = img_surf.get_height ();
+            if (iw <= 0 || ih <= 0) return;
 
-                var downloader = new Gdk.TextureDownloader (texture);
-                downloader.set_format (Gdk.MemoryFormat.B8G8R8A8_PREMULTIPLIED);
-                size_t img_stride;
-                GLib.Bytes img_bytes = downloader.download_bytes (out img_stride);
-
-                var img_surf = new Cairo.ImageSurface.for_data (
-                    (uchar[]) img_bytes.get_data (),
-                    Cairo.Format.ARGB32,
-                    iw,
-                    ih,
-                    (int) img_stride
-                );
-
-                cr.save ();
-                double r = Math.fmin ((double) item.border_radius * scale, Math.fmin (pw, ph) / 2.0);
-                if (r > 0.0) {
-                    rounded_rect_path (cr, px, py, pw, ph, r);
-                } else {
-                    cr.rectangle (px, py, pw, ph);
-                }
-                cr.clip ();
-
-                double s = (item.fit_mode == ImageFitMode.COVER)
-                    ? Math.fmax (pw / (double) iw, ph / (double) ih)
-                    : Math.fmin (pw / (double) iw, ph / (double) ih);
-                double dw = (double) iw * s;
-                double dh = (double) ih * s;
-                double dx = px + (pw - dw) / 2.0;
-                double dy = py + (ph - dh) / 2.0;
-
-                cr.translate (dx, dy);
-                cr.scale (s, s);
-                cr.set_source_surface (img_surf, 0.0, 0.0);
-                cr.paint ();
-                cr.restore ();
-            } catch (GLib.Error e) {
-                warning ("Failed to render image asset %s: %s", item.asset_id, e.message);
+            cr.save ();
+            double r = Math.fmin ((double) item.border_radius * scale, Math.fmin (pw, ph) / 2.0);
+            if (r > 0.0) {
+                rounded_rect_path (cr, px, py, pw, ph, r);
+            } else {
+                cr.rectangle (px, py, pw, ph);
             }
+            cr.clip ();
+
+            double s = (item.fit_mode == ImageFitMode.COVER)
+                ? Math.fmax (pw / (double) iw, ph / (double) ih)
+                : Math.fmin (pw / (double) iw, ph / (double) ih);
+            double dw = (double) iw * s;
+            double dh = (double) ih * s;
+            double dx = px + (pw - dw) / 2.0;
+            double dy = py + (ph - dh) / 2.0;
+
+            cr.translate (dx, dy);
+            cr.scale (s, s);
+            cr.set_source_surface (img_surf, 0.0, 0.0);
+            cr.paint ();
+            cr.restore ();
         }
 
         public static void draw_text_item (
@@ -385,6 +370,45 @@ namespace Belfalas.Engines.Canvas {
             }
             pattern_cache[basename] = surf;
             return surf;
+        }
+
+        private static Cairo.ImageSurface? get_image_surface (AssetEntry entry) {
+            if (image_cache == null) {
+                image_cache = new Gee.HashMap<string, Cairo.ImageSurface> ();
+            }
+            var cached = image_cache.get (entry.id);
+            if (cached != null) return cached;
+
+            try {
+                var texture = Gdk.Texture.from_bytes (entry.data);
+                int iw = texture.get_width ();
+                int ih = texture.get_height ();
+                if (iw <= 0 || ih <= 0) return null;
+
+                var downloader = new Gdk.TextureDownloader (texture);
+                downloader.set_format (Gdk.MemoryFormat.B8G8R8A8_PREMULTIPLIED);
+                size_t img_stride;
+                GLib.Bytes img_bytes = downloader.download_bytes (out img_stride);
+
+                var surf = new Cairo.ImageSurface (Cairo.Format.ARGB32, iw, ih);
+                int dst_stride = surf.get_stride ();
+                unowned uint8[] src = img_bytes.get_data ();
+                unowned uint8[] dst = surf.get_data ();
+                int copy_bytes = (int) Math.fmin ((double) img_stride, (double) dst_stride);
+                for (int row = 0; row < ih; row++) {
+                    GLib.Memory.copy (
+                        &dst[row * dst_stride],
+                        &src[row * (int) img_stride],
+                        copy_bytes
+                    );
+                }
+                surf.mark_dirty ();
+                image_cache[entry.id] = surf;
+                return surf;
+            } catch (GLib.Error e) {
+                warning ("Failed to render image asset %s: %s", entry.id, e.message);
+                return null;
+            }
         }
     }
 }

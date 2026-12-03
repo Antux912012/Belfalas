@@ -58,6 +58,7 @@ namespace Belfalas.Engines.Canvas {
                 var picked = pick (x, y, Gtk.PickFlags.DEFAULT);
                 if (picked == this) {
                     select_item (null);
+                    grab_focus ();
                 }
             });
             add_controller (bg_click);
@@ -105,6 +106,9 @@ namespace Belfalas.Engines.Canvas {
         }
 
         public void select_item (CanvasItemModel? item) {
+            if (item != null) {
+                grab_focus ();
+            }
             if (selected_item == item) return;
             selected_item = item;
             foreach (var w in item_widgets) {
@@ -407,10 +411,26 @@ namespace Belfalas.Engines.Canvas {
                 double vx, vy;
                 canvas_layout.widget_to_virtual (wx, wy, out vx, out vy);
 
+                double max_w = 640.0;
+                double max_h = 420.0;
+                double item_w = max_w;
+                double item_h = max_h;
+                try {
+                    var texture = Gdk.Texture.from_bytes (bytes);
+                    int iw = texture.get_width ();
+                    int ih = texture.get_height ();
+                    if (iw > 0 && ih > 0) {
+                        double s = Math.fmin (max_w / (double) iw, max_h / (double) ih);
+                        item_w = (double) iw * s;
+                        item_h = (double) ih * s;
+                    }
+                } catch (GLib.Error e) {
+                }
+
                 var item = new CanvasItemModel (CanvasItemType.IMAGE);
                 item.asset_id = entry.id;
-                item.width = 640.0;
-                item.height = 420.0;
+                item.width = item_w;
+                item.height = item_h;
                 item.x = vx - item.width / 2.0;
                 item.y = vy - item.height / 2.0;
 
