@@ -3,6 +3,7 @@ base: core26
 adopt-info: belfalas
 grade: stable
 confinement: strict
+icon: data/icons/hicolor/512x512/apps/io.github.Antux912012.Belfalas.png
 contact: https://github.com/Antux912012/Belfalas/issues
 issues: https://github.com/Antux912012/Belfalas/issues
 source-code: https://github.com/Antux912012/Belfalas
