@@ -3,6 +3,19 @@
 
 namespace Belfalas.Services {
 
+    public enum GpuBackend {
+        AUTO = 0,
+        OPENGL = 1,
+        VULKAN = 2,
+        SOFTWARE_CAIRO = 3
+    }
+
+    public enum AnimationPhysics {
+        CRISP = 0,
+        INSTANT = 1,
+        SMOOTH = 2
+    }
+
     public class Settings : GLib.Object {
         private static Settings? _instance = null;
         public GLib.Settings? schema { get; private set; default = null; }
@@ -26,6 +39,9 @@ namespace Belfalas.Services {
         private string _app_theme = "system";
         private string _accent_color = "blue";
         private string _color_palette = "adwaita";
+        private bool _hw_acceleration = true;
+        private int _gpu_backend = 0;
+        private int _animation_physics = 0;
         private string[] _recent_files = {};
 
         public static Settings get_default () {
@@ -190,6 +206,62 @@ namespace Belfalas.Services {
                 if (has_key ("color-palette")) schema.set_string ("color-palette", value);
                 _color_palette = value;
                 appearance_changed ();
+            }
+        }
+
+        public bool hw_acceleration {
+            get { return has_key ("hw-acceleration") ? schema.get_boolean ("hw-acceleration") : _hw_acceleration; }
+            set {
+                if (has_key ("hw-acceleration")) schema.set_boolean ("hw-acceleration", value);
+                _hw_acceleration = value;
+                persist_hardware_ini ();
+            }
+        }
+
+        public int gpu_backend {
+            get { return has_key ("gpu-backend") ? schema.get_int ("gpu-backend") : _gpu_backend; }
+            set {
+                int clamped = value.clamp (0, 3);
+                if (has_key ("gpu-backend")) schema.set_int ("gpu-backend", clamped);
+                _gpu_backend = clamped;
+                persist_hardware_ini ();
+            }
+        }
+
+        public int animation_physics {
+            get { return has_key ("animation-physics") ? schema.get_int ("animation-physics") : _animation_physics; }
+            set {
+                int clamped = value.clamp (0, 2);
+                if (has_key ("animation-physics")) schema.set_int ("animation-physics", clamped);
+                _animation_physics = clamped;
+                persist_hardware_ini ();
+                appearance_changed ();
+            }
+        }
+
+        public static string get_hardware_ini_path () {
+            return Path.build_filename (GLib.Environment.get_user_config_dir (), "belfalas", "hardware.ini");
+        }
+
+        public void persist_hardware_ini () {
+            try {
+                string path = get_hardware_ini_path ();
+                DirUtils.create_with_parents (Path.get_dirname (path), 0755);
+
+                var kf = new GLib.KeyFile ();
+                if (GLib.FileUtils.test (path, GLib.FileTest.EXISTS)) {
+                    try {
+                        kf.load_from_file (path, GLib.KeyFileFlags.KEEP_COMMENTS);
+                    } catch (GLib.Error e) {
+                        // Overwrite malformed existing ini cleanly
+                    }
+                }
+                kf.set_boolean ("Hardware", "hw_acceleration", hw_acceleration);
+                kf.set_integer ("Hardware", "gpu_backend", gpu_backend);
+                kf.set_integer ("Hardware", "animation_physics", animation_physics);
+                GLib.FileUtils.set_contents (path, kf.to_data ());
+            } catch (GLib.Error e) {
+                warning ("Failed to persist hardware.ini: %s", e.message);
             }
         }
 

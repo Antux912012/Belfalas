@@ -166,27 +166,34 @@ namespace Belfalas {
             apply_accent_color_css (settings.accent_color);
         }
 
-        private static void apply_window_theme_classes (Gtk.Window w, bool is_sepia) {
-            if (is_sepia) {
-                if (!w.has_css_class ("belfalas-sepia")) {
-                    w.add_css_class ("belfalas-sepia");
+        private static void set_css_class (Gtk.Widget w, string cls, bool enabled) {
+            if (enabled) {
+                if (!w.has_css_class (cls)) {
+                    w.add_css_class (cls);
                 }
             } else {
-                if (w.has_css_class ("belfalas-sepia")) {
-                    w.remove_css_class ("belfalas-sepia");
+                if (w.has_css_class (cls)) {
+                    w.remove_css_class (cls);
                 }
             }
+        }
 
+        private static void apply_window_theme_classes (Gtk.Window w, bool is_sepia) {
+            set_css_class (w, "belfalas-sepia", is_sepia);
+
+            var settings = Belfalas.Services.Settings.get_default ();
             var gtk_settings = Gtk.Settings.get_default ();
-            bool reduced = (gtk_settings != null && !gtk_settings.gtk_enable_animations);
-            if (reduced) {
-                if (!w.has_css_class ("reduced-motion")) {
-                    w.add_css_class ("reduced-motion");
-                }
-            } else {
-                if (w.has_css_class ("reduced-motion")) {
-                    w.remove_css_class ("reduced-motion");
-                }
+            bool system_reduced = (gtk_settings != null && !gtk_settings.gtk_enable_animations);
+            int physics = settings.animation_physics;
+            bool reduced = system_reduced || (physics == (int) AnimationPhysics.INSTANT);
+
+            set_css_class (w, "reduced-motion", reduced);
+            set_css_class (w, "physics-crisp", !reduced && physics == (int) AnimationPhysics.CRISP);
+            set_css_class (w, "physics-smooth", !reduced && physics == (int) AnimationPhysics.SMOOTH);
+
+            var bwin = w as Window;
+            if (bwin != null) {
+                bwin.apply_animation_physics ();
             }
         }
 
@@ -420,6 +427,38 @@ namespace Belfalas {
             prefs.present (active_window);
         }
 
+        private static void configure_gpu_renderer_from_ini () {
+            bool hw_accel = true;
+            int backend = (int) GpuBackend.AUTO;
+
+            string ini_path = Belfalas.Services.Settings.get_hardware_ini_path ();
+            if (GLib.FileUtils.test (ini_path, GLib.FileTest.EXISTS)) {
+                try {
+                    var kf = new GLib.KeyFile ();
+                    kf.load_from_file (ini_path, GLib.KeyFileFlags.NONE);
+                    if (kf.has_key ("Hardware", "hw_acceleration")) {
+                        hw_accel = kf.get_boolean ("Hardware", "hw_acceleration");
+                    }
+                    if (kf.has_key ("Hardware", "gpu_backend")) {
+                        backend = kf.get_integer ("Hardware", "gpu_backend");
+                    }
+                } catch (GLib.Error e) {
+                    warning ("Failed to read hardware.ini: %s", e.message);
+                }
+            }
+
+            if (!hw_accel || backend == (int) GpuBackend.SOFTWARE_CAIRO) {
+                GLib.Environment.set_variable ("GSK_RENDERER", "cairo", false);
+                GLib.Environment.set_variable ("WEBKIT_DISABLE_DMABUF_RENDERER", "1", false);
+            } else if (backend == (int) GpuBackend.VULKAN) {
+                GLib.Environment.set_variable ("GSK_RENDERER", "vulkan", false);
+            } else if (backend == (int) GpuBackend.OPENGL) {
+                GLib.Environment.set_variable ("GSK_RENDERER", "ngl", false);
+            } else {
+                configure_legacy_renderer ();
+            }
+        }
+
         private static void configure_legacy_renderer () {
             if (GLib.Environment.get_variable ("GSK_RENDERER") != null) {
                 return;
@@ -501,13 +540,17 @@ namespace Belfalas {
             if (!GLib.FileUtils.test ("/.flatpak-info", GLib.FileTest.EXISTS)) {
                 GLib.Environment.set_variable ("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1", false);
             }
+            bool is_headless_test = false;
             foreach (string arg in args) {
                 if (arg == "--smoke-test" || arg == "--smoke-test-canvas" || arg.has_prefix ("--capture-screenshots")) {
                     GLib.Environment.set_variable ("GSK_RENDERER", "cairo", false);
+                    is_headless_test = true;
                     break;
                 }
             }
-            configure_legacy_renderer ();
+            if (!is_headless_test && GLib.Environment.get_variable ("GSK_RENDERER") == null) {
+                configure_gpu_renderer_from_ini ();
+            }
             GtkSource.init ();
 
             var app = new Application ();

@@ -249,6 +249,7 @@ namespace Belfalas {
             main_stack = new Gtk.Stack ();
             main_stack.hexpand = true;
             main_stack.vexpand = true;
+            main_stack.transition_type = Gtk.StackTransitionType.CROSSFADE;
 
             welcome_view = new WelcomeView ();
             welcome_view.new_presentation_requested.connect ((kind) => show_template_chooser (kind));
@@ -315,6 +316,7 @@ namespace Belfalas {
             engine_stack = new Gtk.Stack ();
             engine_stack.hexpand = true;
             engine_stack.vexpand = true;
+            engine_stack.transition_type = Gtk.StackTransitionType.CROSSFADE;
             center_box.append (engine_stack);
 
             notes_bar = new PresenterNotesBar ();
@@ -351,7 +353,29 @@ namespace Belfalas {
             toolbar_view.content = toast_overlay;
 
             this.content = toolbar_view;
+            apply_animation_physics ();
             update_undo_redo_ui ();
+        }
+
+        public void apply_animation_physics () {
+            var settings = Belfalas.Services.Settings.get_default ();
+            var gtk_settings = Gtk.Settings.get_default ();
+            bool system_reduced = (gtk_settings != null && !gtk_settings.gtk_enable_animations);
+            int physics = settings.animation_physics;
+
+            uint duration = 160;
+            if (system_reduced || physics == (int) AnimationPhysics.INSTANT) {
+                duration = 0;
+            } else if (physics == (int) AnimationPhysics.SMOOTH) {
+                duration = 280;
+            }
+
+            if (main_stack != null) {
+                main_stack.transition_duration = duration;
+            }
+            if (engine_stack != null) {
+                engine_stack.transition_duration = duration;
+            }
         }
 
         private void setup_breakpoints () {

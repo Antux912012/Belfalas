@@ -42,7 +42,12 @@
 .belfalas-slide-row {
   border-radius: 8px;
   margin: 2px 6px;
-  transition: background-color 150ms ease;
+  transition: background-color 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0),
+              transform 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0);
+}
+
+.belfalas-slide-row:active {
+  transform: scale(0.985);
 }
 
 .belfalas-slide-thumb {
@@ -50,13 +55,15 @@
   border: 1px solid alpha(currentColor, 0.14);
   background-color: var(--view-bg-color);
   box-shadow: 0 1px 3px alpha(#000000, 0.08);
-  transition: border-color 150ms ease,
-              box-shadow 150ms ease;
+  transition: border-color 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0),
+              box-shadow 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0),
+              transform 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0);
 }
 
 .belfalas-slide-row:hover .belfalas-slide-thumb {
   border-color: alpha(var(--accent-bg-color), 0.55);
-  box-shadow: 0 2px 6px alpha(#000000, 0.12);
+  box-shadow: 0 3px 8px alpha(#000000, 0.14);
+  transform: translateY(-1px);
 }
 
 .belfalas-slide-row:selected .belfalas-slide-thumb {
@@ -71,15 +78,21 @@
   background-color: var(--card-bg-color);
   border: 1px solid alpha(currentColor, 0.08);
   box-shadow: 0 1px 2px alpha(#000000, 0.04);
-  transition: background-color 150ms ease,
-              border-color 150ms ease,
-              box-shadow 150ms ease;
+  transition: background-color 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0),
+              border-color 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0),
+              box-shadow 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0),
+              transform 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0);
 }
 
 .belfalas-capability-card:hover {
   background-color: alpha(var(--window-fg-color), 0.04);
   border-color: alpha(var(--accent-bg-color), 0.45);
-  box-shadow: 0 3px 10px alpha(#000000, 0.08);
+  box-shadow: 0 4px 12px alpha(#000000, 0.10);
+  transform: translateY(-2px);
+}
+
+.belfalas-capability-card:active {
+  transform: translateY(0px) scale(0.985);
 }
 
 .belfalas-recent-card {
@@ -88,15 +101,21 @@
   background-color: var(--card-bg-color);
   border: 1px solid alpha(currentColor, 0.08);
   box-shadow: 0 1px 2px alpha(#000000, 0.04);
-  transition: background-color 150ms ease,
-              border-color 150ms ease,
-              box-shadow 150ms ease;
+  transition: background-color 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0),
+              border-color 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0),
+              box-shadow 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0),
+              transform 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0);
 }
 
 .belfalas-recent-card:hover {
   background-color: alpha(var(--window-fg-color), 0.05);
   border-color: alpha(var(--accent-bg-color), 0.45);
-  box-shadow: 0 3px 10px alpha(#000000, 0.08);
+  box-shadow: 0 4px 12px alpha(#000000, 0.10);
+  transform: translateY(-2px);
+}
+
+.belfalas-recent-card:active {
+  transform: translateY(0px) scale(0.985);
 }
 
 .belfalas-engine-pill {
@@ -127,14 +146,20 @@
   padding: 10px;
   background-color: var(--card-bg-color);
   border: 1px solid alpha(currentColor, 0.10);
-  transition: border-color 150ms ease,
-              box-shadow 150ms ease,
-              background-color 150ms ease;
+  transition: border-color 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0),
+              box-shadow 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0),
+              background-color 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0),
+              transform 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0);
 }
 
 .belfalas-template-card:hover {
   border-color: alpha(var(--accent-bg-color), 0.50);
-  box-shadow: 0 2px 8px alpha(#000000, 0.08);
+  box-shadow: 0 3px 10px alpha(#000000, 0.10);
+  transform: translateY(-1px);
+}
+
+.belfalas-template-card:active {
+  transform: scale(0.985);
 }
 
 .belfalas-template-card:checked {
@@ -154,8 +179,8 @@ button.belfalas-accent-dot {
   border: none;
   background-image: none;
   box-shadow: inset 0 0 0 1px alpha(#000000, 0.18);
-  transition: box-shadow 150ms ease,
-              transform 150ms ease;
+  transition: box-shadow 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0),
+              transform 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0);
 }
 
 button.belfalas-accent-dot:hover {
@@ -249,8 +274,91 @@ progressbar.overtime trough > progress {
   background-color: #e01b24;
 }
 
-/* Respect reduced motion preference */
+/* Pantheon DE HIG & Libadwaita Micro-Animations */
+button.pill,
+button.suggested-action,
+button.belfalas-hero-btn,
+.belfalas-sidebar-add-btn > button,
+.belfalas-layout-choice {
+  transition: background-color 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0),
+              box-shadow 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0),
+              transform 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0),
+              opacity 160ms cubic-bezier(0.2, 0.9, 0.3, 1.0);
+}
+
+button.belfalas-hero-btn:hover,
+button.suggested-action:hover,
+.belfalas-sidebar-add-btn > button:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 2px 8px alpha(#000000, 0.12);
+}
+
+button.pill:active,
+button.suggested-action:active,
+button.belfalas-hero-btn:active,
+.belfalas-sidebar-add-btn > button:active,
+.belfalas-layout-choice:active {
+  transform: scale(0.97);
+}
+
+revealer,
+overlay-split-view > widget {
+  transition-timing-function: cubic-bezier(0.2, 0.9, 0.3, 1.0);
+}
+
+.physics-crisp .belfalas-slide-row,
+.physics-crisp .belfalas-slide-thumb,
+.physics-crisp .belfalas-capability-card,
+.physics-crisp .belfalas-recent-card,
+.physics-crisp .belfalas-template-card,
+.physics-crisp button.belfalas-accent-dot,
+.physics-crisp button.pill,
+.physics-crisp button.suggested-action,
+.physics-crisp button.belfalas-hero-btn,
+.physics-crisp .belfalas-sidebar-add-btn > button,
+.physics-crisp .belfalas-layout-choice {
+  transition-duration: 160ms;
+  transition-timing-function: cubic-bezier(0.2, 0.9, 0.3, 1.0);
+}
+
+.physics-smooth .belfalas-slide-row,
+.physics-smooth .belfalas-slide-thumb,
+.physics-smooth .belfalas-capability-card,
+.physics-smooth .belfalas-recent-card,
+.physics-smooth .belfalas-template-card,
+.physics-smooth button.belfalas-accent-dot,
+.physics-smooth button.pill,
+.physics-smooth button.suggested-action,
+.physics-smooth button.belfalas-hero-btn,
+.physics-smooth .belfalas-sidebar-add-btn > button,
+.physics-smooth .belfalas-layout-choice {
+  transition-duration: 280ms;
+  transition-timing-function: cubic-bezier(0.2, 0.9, 0.3, 1.0);
+}
+
+/* Respect reduced motion & Instant physics preference */
+.reduced-motion,
 .reduced-motion * {
   transition-duration: 0ms;
   animation-duration: 0ms;
+}
+
+.reduced-motion .belfalas-slide-row:active,
+.reduced-motion .belfalas-slide-row:hover .belfalas-slide-thumb,
+.reduced-motion .belfalas-capability-card:hover,
+.reduced-motion .belfalas-capability-card:active,
+.reduced-motion .belfalas-recent-card:hover,
+.reduced-motion .belfalas-recent-card:active,
+.reduced-motion .belfalas-template-card:hover,
+.reduced-motion .belfalas-template-card:active,
+.reduced-motion button.belfalas-accent-dot:hover,
+.reduced-motion button.belfalas-hero-btn:hover,
+.reduced-motion button.suggested-action:hover,
+.reduced-motion .belfalas-sidebar-add-btn > button:hover,
+.reduced-motion button.pill:active,
+.reduced-motion button.suggested-action:active,
+.reduced-motion button.belfalas-hero-btn:active,
+.reduced-motion .belfalas-sidebar-add-btn > button:active,
+.reduced-motion .belfalas-layout-choice:active {
+  transform: none;
 }

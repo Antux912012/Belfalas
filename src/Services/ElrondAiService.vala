@@ -15,6 +15,7 @@ namespace Belfalas.Services {
         GROQ,
         OPENROUTER,
         GITHUB_MODELS,
+        AMAZON_ERGO,
         CUSTOM;
 
         public static ElrondProvider[] all () {
@@ -28,6 +29,7 @@ namespace Belfalas.Services {
                 GROQ,
                 OPENROUTER,
                 GITHUB_MODELS,
+                AMAZON_ERGO,
                 CUSTOM
             };
         }
@@ -43,6 +45,7 @@ namespace Belfalas.Services {
                 case GROQ: return "groq";
                 case OPENROUTER: return "openrouter";
                 case GITHUB_MODELS: return "github_models";
+                case AMAZON_ERGO: return "amazon_ergo";
                 case CUSTOM: return "custom";
                 default: return "ollama";
             }
@@ -63,6 +66,8 @@ namespace Belfalas.Services {
                 case "groq": return GROQ;
                 case "openrouter": return OPENROUTER;
                 case "github_models": return GITHUB_MODELS;
+                case "amazon_ergo":
+                case "ergo": return AMAZON_ERGO;
                 case "custom": return CUSTOM;
                 default: return OLLAMA;
             }
@@ -79,6 +84,7 @@ namespace Belfalas.Services {
                 case GROQ: return "Groq";
                 case OPENROUTER: return "OpenRouter";
                 case GITHUB_MODELS: return "GitHub Models";
+                case AMAZON_ERGO: return "Amazon Ergo (Open-Weight)";
                 case CUSTOM: return "Custom OpenAI-Compatible";
                 default: return "Local (Ollama)";
             }
@@ -95,6 +101,7 @@ namespace Belfalas.Services {
                 case GROQ: return "https://api.groq.com/openai/v1";
                 case OPENROUTER: return "https://openrouter.ai/api/v1";
                 case GITHUB_MODELS: return "https://models.inference.ai.azure.com";
+                case AMAZON_ERGO: return "http://127.0.0.1:8000/v1";
                 case CUSTOM: return "https://api.openai.com/v1";
                 default: return "http://localhost:11434/v1";
             }
@@ -111,6 +118,7 @@ namespace Belfalas.Services {
                 case GROQ: return "llama-3.3-70b-versatile";
                 case OPENROUTER: return "meta-llama/llama-3.3-70b-instruct:free";
                 case GITHUB_MODELS: return "gpt-4o-mini";
+                case AMAZON_ERGO: return "Amazon-FMR/Ergo";
                 case CUSTOM: return "gpt-4o";
                 default: return "qwen2.5-coder:latest";
             }
@@ -121,6 +129,7 @@ namespace Belfalas.Services {
                 case OLLAMA:
                 case LM_STUDIO:
                 case LLAMA_CPP:
+                case AMAZON_ERGO:
                     return false;
                 default:
                     return true;
@@ -135,6 +144,7 @@ namespace Belfalas.Services {
                 case GROQ: return "GROQ_API_KEY";
                 case OPENROUTER: return "OPENROUTER_API_KEY";
                 case GITHUB_MODELS: return "GITHUB_TOKEN";
+                case AMAZON_ERGO: return "AMAZON_ERGO_API_KEY";
                 case CUSTOM: return "OPENAI_API_KEY";
                 default: return null;
             }
@@ -178,8 +188,21 @@ namespace Belfalas.Services {
             }
         }
 
+        private bool _auto_quota_failover = true;
+        public bool auto_quota_failover {
+            get { return _auto_quota_failover; }
+            set {
+                if (_auto_quota_failover != value) {
+                    _auto_quota_failover = value;
+                    config_changed ();
+                    save ();
+                }
+            }
+        }
+
         public signal void config_changed ();
         public signal void deck_content_updated (Presentation pres);
+        public signal void failover_triggered (ElrondProvider from_provider, ElrondProvider to_provider, string reason);
 
         public static ElrondAiService get_default () {
             if (_instance == null) {
@@ -288,6 +311,9 @@ namespace Belfalas.Services {
                     if (kf.has_key ("general", "temperature")) {
                         _temperature = kf.get_double ("general", "temperature");
                     }
+                    if (kf.has_key ("general", "auto_quota_failover")) {
+                        _auto_quota_failover = kf.get_boolean ("general", "auto_quota_failover");
+                    }
                 }
                 foreach (var prov in ElrondProvider.all ()) {
                     string group = "provider:" + prov.to_string_id ();
@@ -312,6 +338,7 @@ namespace Belfalas.Services {
             var kf = new GLib.KeyFile ();
             kf.set_string ("general", "active_provider", _active_provider.to_string_id ());
             kf.set_double ("general", "temperature", _temperature);
+            kf.set_boolean ("general", "auto_quota_failover", _auto_quota_failover);
 
             foreach (var prov in ElrondProvider.all ()) {
                 var cfg = get_config_for (prov);
@@ -374,12 +401,79 @@ namespace Belfalas.Services {
             return "%s/models/%s:generateContent".printf (clean, clean_model);
         }
 
+        public static ElrondProvider[] get_free_tier_failover_order () {
+            return {
+                ElrondProvider.GROQ,
+                ElrondProvider.GEMINI,
+                ElrondProvider.OPENROUTER,
+                ElrondProvider.GITHUB_MODELS
+            };
+        }
+
+        public static bool is_quota_or_rate_limit (uint status_code, string response_str) {
+            if (status_code == 429) {
+                return true;
+            }
+            if (status_code == 402 || status_code == 403) {
+                string lower = response_str.down ();
+                return lower.contains ("quota") ||
+                    lower.contains ("rate limit") ||
+                    lower.contains ("rate_limit") ||
+                    lower.contains ("exceeded");
+            }
+            return false;
+        }
+
         public async string chat_completion_async (
             string system_prompt,
             string user_prompt,
             GLib.Cancellable? cancellable = null
         ) throws GLib.Error {
-            var provider = active_provider;
+            var primary = active_provider;
+            bool hit_quota = false;
+            try {
+                return yield execute_provider_completion_async (
+                    primary, system_prompt, user_prompt, cancellable, out hit_quota
+                );
+            } catch (GLib.Error primary_err) {
+                if (!hit_quota || !_auto_quota_failover) {
+                    throw primary_err;
+                }
+
+                GLib.Error last_err = primary_err;
+                foreach (var fallback in get_free_tier_failover_order ()) {
+                    if (fallback == primary) {
+                        continue;
+                    }
+                    if (get_api_key_for (fallback).length == 0) {
+                        continue;
+                    }
+                    bool fallback_quota = false;
+                    try {
+                        string res = yield execute_provider_completion_async (
+                            fallback, system_prompt, user_prompt, cancellable, out fallback_quota
+                        );
+                        failover_triggered (primary, fallback, primary_err.message);
+                        return res;
+                    } catch (GLib.Error fb_err) {
+                        last_err = fb_err;
+                        if (!fallback_quota) {
+                            break;
+                        }
+                    }
+                }
+                throw last_err;
+            }
+        }
+
+        private async string execute_provider_completion_async (
+            ElrondProvider provider,
+            string system_prompt,
+            string user_prompt,
+            GLib.Cancellable? cancellable,
+            out bool hit_quota
+        ) throws GLib.Error {
+            hit_quota = false;
             string endpoint = get_endpoint_for (provider);
             string model = get_model_for (provider);
             string key = get_api_key_for (provider);
@@ -434,6 +528,7 @@ namespace Belfalas.Services {
             string response_str = ((string) raw).make_valid ((ssize_t) raw.length);
 
             if (msg.status_code < 200 || msg.status_code >= 300) {
+                hit_quota = is_quota_or_rate_limit (msg.status_code, response_str);
                 throw new GLib.IOError.FAILED (
                     parse_error_response (response_str, msg.status_code, msg.reason_phrase, provider)
                 );

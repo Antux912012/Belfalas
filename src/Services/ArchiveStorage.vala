@@ -313,6 +313,7 @@ namespace Belfalas.Services {
             slide.transition = SlideTransition.from_string_id (
                 json_str (sobj, "transition", "none")
             );
+            slide.transition_duration_ms = json_int (sobj, "transition_duration_ms", 350).clamp (50, 5000);
             slide.notes = json_str (sobj, "notes", "");
 
             if (sobj.has_member ("items") && !sobj.get_null_member ("items") &&
@@ -332,6 +333,10 @@ namespace Belfalas.Services {
             var item = new CanvasItemModel (type);
             item.id = json_str (iobj, "id", item.id);
             item.build_step = json_int (iobj, "build_step", 0).clamp (0, 20);
+            item.build_animation = BuildAnimation.from_string (
+                json_str (iobj, "build_animation", "appear")
+            );
+            item.build_duration_ms = json_int (iobj, "build_duration_ms", 250).clamp (50, 5000);
             item.x = json_double (iobj, "x", item.x);
             item.y = json_double (iobj, "y", item.y);
             item.width = Math.fmax (40.0, json_double (iobj, "width", item.width));
@@ -484,6 +489,8 @@ namespace Belfalas.Services {
                 }
                 builder.set_member_name ("transition");
                 builder.add_string_value (slide.transition.to_string_id ());
+                builder.set_member_name ("transition_duration_ms");
+                builder.add_int_value (slide.transition_duration_ms);
                 builder.set_member_name ("notes");
                 builder.add_string_value (slide.notes);
 
@@ -495,6 +502,10 @@ namespace Belfalas.Services {
                     builder.add_string_value (item.id);
                     builder.set_member_name ("build_step");
                     builder.add_int_value (item.build_step);
+                    builder.set_member_name ("build_animation");
+                    builder.add_string_value (item.build_animation.to_string ());
+                    builder.set_member_name ("build_duration_ms");
+                    builder.add_int_value (item.build_duration_ms);
                     builder.set_member_name ("type");
                     builder.add_string_value (item.item_type.to_string_id ());
                     builder.set_member_name ("x");

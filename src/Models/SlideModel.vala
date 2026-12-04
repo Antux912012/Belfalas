@@ -8,6 +8,7 @@ namespace Belfalas.Models {
         public string background_color { get; set; default = "#383E41"; }
         public string? background_pattern { get; set; default = null; }
         public SlideTransition transition { get; set; default = SlideTransition.NONE; }
+        public int transition_duration_ms { get; set; default = 350; }
         public string notes { get; set; default = ""; }
         public Gee.ArrayList<CanvasItemModel> items { get; owned set; }
 
@@ -42,6 +43,7 @@ namespace Belfalas.Models {
             copy.background_color = this.background_color;
             copy.background_pattern = this.background_pattern;
             copy.transition = this.transition;
+            copy.transition_duration_ms = this.transition_duration_ms;
             copy.notes = this.notes;
             foreach (var item in items) {
                 copy.items.add (item.clone_item (new_ids));

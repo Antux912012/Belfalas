@@ -543,7 +543,24 @@ namespace Belfalas.Services {
                         max_step,
                         pres.aspect_ratio
                     );
-                    audience.set_slide_paintable (tex, slide.transition);
+                    var slide_transition = slide.transition;
+                    int transition_dur = slide.transition_duration_ms;
+                    var build_anim = BuildAnimation.NONE;
+                    int build_dur = 250;
+
+                    if (step_idx > 0) {
+                        slide_transition = SlideTransition.NONE;
+                        transition_dur = 0;
+                        foreach (var item in slide.items) {
+                            if (item.build_step == max_step && item.build_animation != BuildAnimation.NONE) {
+                                build_anim = item.build_animation;
+                                build_dur = item.build_duration_ms;
+                                break;
+                            }
+                        }
+                    }
+
+                    audience.set_slide_paintable (tex, slide_transition, transition_dur, build_anim, build_dur);
 
                     if (presenter != null) {
                         Gdk.Texture? next_tex = null;

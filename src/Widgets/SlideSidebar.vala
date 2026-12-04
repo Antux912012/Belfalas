@@ -29,6 +29,7 @@ namespace Belfalas.Widgets {
         }
 
         construct {
+            add_css_class ("belfalas-slide-sidebar");
             var header = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
             header.margin_top = 8;
             header.margin_bottom = 8;
@@ -76,6 +77,7 @@ namespace Belfalas.Widgets {
             footer.margin_end = 12;
 
             add_btn = new Gtk.MenuButton ();
+            add_btn.add_css_class ("belfalas-sidebar-add-btn");
             add_btn.hexpand = true;
             var btn_content = new Adw.ButtonContent ();
             btn_content.icon_name = "list-add-symbolic";
@@ -93,6 +95,7 @@ namespace Belfalas.Widgets {
             foreach (var kind in SlideLayoutKind.all ()) {
                 var item_btn = new Gtk.Button.with_label (kind.display_name ());
                 item_btn.add_css_class ("flat");
+                item_btn.add_css_class ("belfalas-layout-choice");
                 var lbl = item_btn.child as Gtk.Label;
                 if (lbl != null) lbl.xalign = 0.0f;
                 SlideLayoutKind k = kind;

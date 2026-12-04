@@ -55,6 +55,7 @@ namespace Belfalas.Widgets {
         private ColorButton slide_bg_btn;
         private Adw.ComboRow pattern_row;
         private Adw.ComboRow transition_row;
+        private Adw.SpinRow transition_duration_row;
         private Adw.ComboRow canvas_theme_row;
 
         // Canvas Text group
@@ -67,6 +68,7 @@ namespace Belfalas.Widgets {
         private Adw.ComboRow align_row;
         private Adw.ComboRow valign_row;
         private Adw.SpinRow text_step_row;
+        private Adw.ComboRow text_build_anim_row;
 
         // Canvas Arrange group
         private Adw.PreferencesGroup arrange_group;
@@ -80,12 +82,14 @@ namespace Belfalas.Widgets {
         private ColorButton shape_fill_btn;
         private Adw.SpinRow shape_radius_row;
         private Adw.SpinRow shape_step_row;
+        private Adw.ComboRow shape_build_anim_row;
 
         // Canvas Image group
         private Adw.PreferencesGroup image_group;
         private Adw.ComboRow image_fit_row;
         private Adw.SpinRow image_radius_row;
         private Adw.SpinRow image_step_row;
+        private Adw.ComboRow image_build_anim_row;
 
         // Web Deck group
         private Adw.PreferencesGroup web_group;
@@ -103,15 +107,40 @@ namespace Belfalas.Widgets {
 
         private const string[] FONT_FAMILIES = {
             "Adwaita Sans",
+            "Inter",
+            "Roboto",
+            "Open Sans",
+            "Lato",
+            "Montserrat",
+            "Poppins",
+            "Source Sans 3",
+            "IBM Plex Sans",
+            "Noto Sans",
+            "Ubuntu",
+            "Fira Sans",
             "Liberation Sans",
-            "Liberation Serif",
             "DejaVu Sans",
+            "Merriweather",
+            "Playfair Display",
+            "Lora",
+            "PT Serif",
+            "Source Serif 4",
+            "IBM Plex Serif",
+            "Noto Serif",
+            "Liberation Serif",
             "Adwaita Mono",
+            "JetBrains Mono",
+            "Fira Code",
+            "IBM Plex Mono",
+            "Source Code Pro",
             "Liberation Mono"
         };
 
         private const string[] FONT_STYLES = {
+            "Light",
             "Regular",
+            "Medium",
+            "SemiBold",
             "Bold",
             "Italic",
             "Bold Italic"
@@ -123,16 +152,44 @@ namespace Belfalas.Widgets {
             SlideTransition.SLIDE_LEFT,
             SlideTransition.SLIDE_RIGHT,
             SlideTransition.SLIDE_UP,
-            SlideTransition.SLIDE_DOWN
+            SlideTransition.SLIDE_DOWN,
+            SlideTransition.MOVE_IN_LEFT,
+            SlideTransition.REVEAL_LEFT,
+            SlideTransition.ZOOM_IN,
+            SlideTransition.CUBE_ROTATE,
+            SlideTransition.MAGIC_FADE
         };
 
         private const string[] TRANSITION_LABELS = {
             "None",
-            "Crossfade",
-            "Slide Left",
-            "Slide Right",
-            "Slide Up",
-            "Slide Down"
+            "Dissolve",
+            "Push Left",
+            "Push Right",
+            "Push Up",
+            "Push Down",
+            "Move In",
+            "Reveal",
+            "Zoom In",
+            "Cube Rotate",
+            "Magic Fade"
+        };
+
+        private const BuildAnimation[] BUILD_ANIMATIONS = {
+            BuildAnimation.NONE,
+            BuildAnimation.APPEAR,
+            BuildAnimation.DISSOLVE,
+            BuildAnimation.MOVE_IN,
+            BuildAnimation.POP,
+            BuildAnimation.WIPE
+        };
+
+        private const string[] BUILD_ANIMATION_LABELS = {
+            "None",
+            "Appear",
+            "Dissolve",
+            "Move In",
+            "Pop",
+            "Wipe"
         };
 
         private const AspectRatio[] ASPECT_OPTIONS = {
@@ -312,6 +369,22 @@ namespace Belfalas.Widgets {
             });
             slide_group.add (transition_row);
 
+            transition_duration_row = new Adw.SpinRow.with_range (150.0, 2000.0, 50.0);
+            transition_duration_row.title = "Transition Duration (ms)";
+            transition_duration_row.notify["value"].connect (() => {
+                if (updating || current_slide == null) return;
+                int old_val = current_slide.transition_duration_ms;
+                int new_val = (int) transition_duration_row.value;
+                if (old_val == new_val) return;
+                var target = current_slide;
+                push_or_run (new LambdaCommand ("Change Transition Duration",
+                    () => { target.transition_duration_ms = new_val; },
+                    () => { target.transition_duration_ms = old_val; }
+                ));
+                slide_changed ();
+            });
+            slide_group.add (transition_duration_row);
+
             canvas_theme_row = new Adw.ComboRow ();
             canvas_theme_row.title = "Deck Theme";
             canvas_theme_row.model = build_theme_model ();
@@ -354,14 +427,40 @@ namespace Belfalas.Widgets {
                 uint sel = font_row.selected;
                 if (sel < FONT_FAMILIES.length) {
                     string fam = FONT_FAMILIES[sel];
-                    if (history != null) {
-                        history.push_and_execute (new ItemFontCommand (current_item, fam));
-                    } else {
-                        current_item.font_family = fam;
+                    if (fam != current_item.font_family) {
+                        push_or_run (new ItemFontCommand (current_item, fam));
+                        font_row.subtitle = null;
+                        item_changed ();
                     }
-                    item_changed ();
                 }
             });
+            var sys_font_btn = new Gtk.Button.with_label ("System Font…");
+            sys_font_btn.valign = Gtk.Align.CENTER;
+            sys_font_btn.tooltip_text = "Choose any font installed on your system";
+            sys_font_btn.clicked.connect (() => {
+                if (current_item == null) return;
+                var target = current_item;
+                var dialog = new Gtk.FontDialog ();
+                dialog.title = "System Font";
+                var init_desc = new Pango.FontDescription ();
+                init_desc.set_family (target.font_family);
+                dialog.choose_font.begin (this.get_root () as Gtk.Window, init_desc, null, (obj, res) => {
+                    try {
+                        var desc = dialog.choose_font.end (res);
+                        if (desc != null) {
+                            string? fam = desc.get_family ();
+                            if (fam != null && fam.length > 0 && fam != target.font_family) {
+                                push_or_run (new ItemFontCommand (target, fam));
+                                sync_from_model ();
+                                item_changed ();
+                            }
+                        }
+                    } catch (Error e) {
+                        // Cancelled by user
+                    }
+                });
+            });
+            font_row.add_suffix (sys_font_btn);
             text_group.add (font_row);
 
             font_size_row = new Adw.SpinRow.with_range (8.0, 120.0, 1.0);
@@ -458,6 +557,9 @@ namespace Belfalas.Widgets {
             text_step_row.title = "Build Step";
             connect_build_step_row (text_step_row);
             text_group.add (text_step_row);
+
+            text_build_anim_row = create_build_animation_row ();
+            text_group.add (text_build_anim_row);
         }
 
         private void build_shape_group () {
@@ -499,6 +601,9 @@ namespace Belfalas.Widgets {
             shape_step_row.title = "Build Step";
             connect_build_step_row (shape_step_row);
             shape_group.add (shape_step_row);
+
+            shape_build_anim_row = create_build_animation_row ();
+            shape_group.add (shape_build_anim_row);
         }
 
         private void build_image_group () {
@@ -554,6 +659,42 @@ namespace Belfalas.Widgets {
             image_step_row.title = "Build Step";
             connect_build_step_row (image_step_row);
             image_group.add (image_step_row);
+
+            image_build_anim_row = create_build_animation_row ();
+            image_group.add (image_build_anim_row);
+        }
+
+        private Adw.ComboRow create_build_animation_row () {
+            var row = new Adw.ComboRow ();
+            row.title = "Build Animation";
+            row.model = new Gtk.StringList (BUILD_ANIMATION_LABELS);
+            row.notify["selected"].connect (() => {
+                if (updating || current_item == null) return;
+                uint sel = row.selected;
+                if (sel < BUILD_ANIMATIONS.length) {
+                    BuildAnimation old_val = current_item.build_animation;
+                    BuildAnimation new_val = BUILD_ANIMATIONS[sel];
+                    if (old_val == new_val) return;
+                    var target = current_item;
+                    push_or_run (new LambdaCommand ("Change Build Animation",
+                        () => { target.build_animation = new_val; },
+                        () => { target.build_animation = old_val; }
+                    ));
+                    item_changed ();
+                }
+            });
+            return row;
+        }
+
+        private void sync_build_animation_row (Adw.ComboRow row, BuildAnimation anim) {
+            uint idx = 0;
+            for (uint i = 0; i < BUILD_ANIMATIONS.length; i++) {
+                if (BUILD_ANIMATIONS[i] == anim) {
+                    idx = i;
+                    break;
+                }
+            }
+            row.selected = idx;
         }
 
         private void connect_build_step_row (Adw.SpinRow row) {
@@ -889,6 +1030,7 @@ namespace Belfalas.Widgets {
                             break;
                         }
                     }
+                    transition_duration_row.value = current_slide.transition_duration_ms;
                     canvas_theme_row.selected = theme_index_for_id (presentation.theme_id);
                 }
 
@@ -899,7 +1041,7 @@ namespace Belfalas.Widgets {
                     h_row.value = current_item.height;
 
                     if (current_item.item_type == CanvasItemType.TEXT) {
-                        uint f_idx = 0;
+                        uint f_idx = Gtk.INVALID_LIST_POSITION;
                         for (uint i = 0; i < FONT_FAMILIES.length; i++) {
                             if (FONT_FAMILIES[i] == current_item.font_family) {
                                 f_idx = i;
@@ -907,6 +1049,7 @@ namespace Belfalas.Widgets {
                             }
                         }
                         font_row.selected = f_idx;
+                        font_row.subtitle = (f_idx == Gtk.INVALID_LIST_POSITION) ? current_item.font_family : null;
                         font_size_row.value = current_item.font_size;
 
                         uint s_idx = 0;
@@ -921,15 +1064,18 @@ namespace Belfalas.Widgets {
                         align_row.selected = (uint) current_item.justification.clamp (0, 3);
                         valign_row.selected = (uint) current_item.vertical_align.clamp (0, 2);
                         text_step_row.value = current_item.build_step;
+                        sync_build_animation_row (text_build_anim_row, current_item.build_animation);
                         update_wcag_badge ();
                     } else if (current_item.item_type == CanvasItemType.SHAPE) {
                         shape_fill_btn.color_value = current_item.background_color;
                         shape_radius_row.value = current_item.border_radius;
                         shape_step_row.value = current_item.build_step;
+                        sync_build_animation_row (shape_build_anim_row, current_item.build_animation);
                     } else if (current_item.item_type == CanvasItemType.IMAGE) {
                         image_fit_row.selected = (current_item.fit_mode == ImageFitMode.COVER) ? 1 : 0;
                         image_radius_row.value = current_item.border_radius;
                         image_step_row.value = current_item.build_step;
+                        sync_build_animation_row (image_build_anim_row, current_item.build_animation);
                     }
                 }
             } else if (presentation.engine == EngineKind.WEB_MARKDOWN && presentation.web_deck != null) {

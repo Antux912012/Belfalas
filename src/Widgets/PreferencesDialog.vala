@@ -153,6 +153,53 @@ namespace Belfalas.Widgets {
             theme_group.add (dark_stage_row);
 
             appearance_page.add (theme_group);
+
+            var hardware_group = new Adw.PreferencesGroup ();
+            hardware_group.title = "Hardware & Rendering";
+            hardware_group.description = "Configure GPU acceleration, graphics backend, and UI animation physics.";
+
+            var hw_row = new Adw.SwitchRow ();
+            hw_row.title = "Hardware Acceleration";
+            hw_row.subtitle = "Use GPU acceleration for canvas rendering and web previews";
+            hw_row.active = settings.hw_acceleration;
+            hardware_group.add (hw_row);
+
+            var backend_row = new Adw.ComboRow ();
+            backend_row.title = "Graphics Backend";
+            backend_row.subtitle = "Requires application restart to take effect";
+            backend_row.model = new Gtk.StringList ({
+                "Auto",
+                "OpenGL",
+                "Vulkan",
+                "Software (CPU)"
+            });
+            backend_row.selected = (uint) settings.gpu_backend.clamp (0, 3);
+            backend_row.sensitive = hw_row.active;
+            backend_row.notify["selected"].connect (() => {
+                settings.gpu_backend = (int) backend_row.selected;
+            });
+            hw_row.notify["active"].connect (() => {
+                settings.hw_acceleration = hw_row.active;
+                backend_row.sensitive = hw_row.active;
+            });
+            hardware_group.add (backend_row);
+
+            var physics_row = new Adw.ComboRow ();
+            physics_row.title = "Animation Physics";
+            physics_row.subtitle = "Control UI transition speed and motion feel";
+            physics_row.model = new Gtk.StringList ({
+                "Crisp",
+                "Instant",
+                "Smooth"
+            });
+            physics_row.selected = (uint) settings.animation_physics.clamp (0, 2);
+            physics_row.notify["selected"].connect (() => {
+                settings.animation_physics = (int) physics_row.selected;
+                stage_appearance_changed ();
+            });
+            hardware_group.add (physics_row);
+
+            appearance_page.add (hardware_group);
             add (appearance_page);
 
             // Editor & Presenter Page
@@ -259,7 +306,7 @@ namespace Belfalas.Widgets {
                 model_row.text = cfg.model.strip ().length > 0 ? cfg.model : prov.get_default_model ();
                 endpoint_row.text = cfg.endpoint.strip ().length > 0 ? cfg.endpoint : prov.get_default_endpoint ();
                 api_key_row.text = cfg.api_key;
-                api_key_row.sensitive = prov.requires_api_key ();
+                api_key_row.sensitive = prov.requires_api_key () || prov == ElrondProvider.AMAZON_ERGO;
                 syncing_ai = false;
             }
 
@@ -285,7 +332,234 @@ namespace Belfalas.Widgets {
             endpoint_row.changed.connect (() => save_provider_fields ());
             api_key_row.changed.connect (() => save_provider_fields ());
 
+            var failover_row = new Adw.SwitchRow ();
+            failover_row.title = "Auto Quota Failover";
+            failover_row.subtitle = "Automatically fail over across configured free-tier providers (Groq, Gemini, OpenRouter, GitHub Models) on HTTP 429";
+            failover_row.active = ai.auto_quota_failover;
+            failover_row.notify["active"].connect (() => {
+                ai.auto_quota_failover = failover_row.active;
+            });
+            ai_group.add (failover_row);
+
             ai_page.add (ai_group);
+
+            // Elrond AI Management Group
+            var engine_ctrl = ElrondEngineController.get_default ();
+            var model_mgr = new LocalModelManager ();
+
+            var local_group = new Adw.PreferencesGroup ();
+            local_group.title = "Elrond AI Management";
+            local_group.description = "Inspect local hardware compute tiers, auto-detect local inference servers, and manage offline GGUF models.";
+
+            var hw_tier_row = new Adw.ActionRow ();
+            hw_tier_row.title = "Hardware Tier";
+            hw_tier_row.subtitle = "Probing system hardware...";
+            local_group.add (hw_tier_row);
+
+            engine_ctrl.ensure_hardware_probe_async.begin (false, (obj, res) => {
+                var probe = engine_ctrl.ensure_hardware_probe_async.end (res);
+                double ram_gib = (double) probe.total_ram_mib / 1024.0;
+                hw_tier_row.subtitle = "%s • %.1f GiB RAM • %d physical cores".printf (
+                    probe.format_profile_badge (),
+                    ram_gib,
+                    probe.physical_cores
+                );
+            });
+
+            var detect_row = new Adw.ActionRow ();
+            detect_row.title = "Local Server Auto-Detect";
+            detect_row.subtitle = "Scan Ollama (:11434), LM Studio (:1234), llama.cpp (:8081), and vLLM (:8000)";
+            var detect_btn = new Gtk.Button.with_label ("Detect");
+            detect_btn.valign = Gtk.Align.CENTER;
+            detect_btn.clicked.connect (() => {
+                detect_btn.sensitive = false;
+                detect_row.subtitle = "Probing local servers...";
+                engine_ctrl.probe_servers_async.begin ((obj, res) => {
+                    bool found = engine_ctrl.probe_servers_async.end (res);
+                    detect_btn.sensitive = true;
+                    if (found) {
+                        detect_row.subtitle = "Detected %s (%s) at %s".printf (
+                            engine_ctrl.active_display_name,
+                            engine_ctrl.active_model_name,
+                            engine_ctrl.active_endpoint
+                        );
+                        ElrondProvider target_prov = ElrondProvider.LLAMA_CPP;
+                        switch (engine_ctrl.active_engine) {
+                            case ElrondEngineKind.OLLAMA:
+                                target_prov = ElrondProvider.OLLAMA;
+                                break;
+                            case ElrondEngineKind.LM_STUDIO:
+                                target_prov = ElrondProvider.LM_STUDIO;
+                                break;
+                            case ElrondEngineKind.VLLM:
+                                target_prov = ElrondProvider.AMAZON_ERGO;
+                                break;
+                            default:
+                                target_prov = ElrondProvider.LLAMA_CPP;
+                                break;
+                        }
+                        ai.set_provider_config (
+                            target_prov,
+                            engine_ctrl.active_endpoint,
+                            engine_ctrl.active_model_name,
+                            ai.get_api_key_for (target_prov)
+                        );
+                        ai.active_provider = target_prov;
+                        for (uint i = 0; i < all_providers.length; i++) {
+                            if (all_providers[i] == target_prov) {
+                                provider_row.selected = i;
+                                break;
+                            }
+                        }
+                        load_provider_fields (target_prov);
+                    } else {
+                        detect_row.subtitle = "No local AI server found on ports 11434, 1234, 8081, or 8000.";
+                    }
+                });
+            });
+            detect_row.add_suffix (detect_btn);
+            local_group.add (detect_row);
+
+            var managed_expander = new Adw.ExpanderRow ();
+            managed_expander.title = "Managed Local Engine & Models";
+            managed_expander.subtitle = "Select a GGUF preset, download/verify weights, and control llama-server";
+
+            var catalog = LocalModelManager.get_catalog ();
+            var preset_names = new Gtk.StringList (null);
+            foreach (var preset in catalog) {
+                preset_names.append ("%s (%s)".printf (preset.name, preset.footprint));
+            }
+
+            var preset_row = new Adw.ComboRow ();
+            preset_row.title = "Model Preset";
+            preset_row.model = preset_names;
+            managed_expander.add_row (preset_row);
+
+            var download_row = new Adw.ActionRow ();
+            download_row.title = "Local Model Weights";
+            var download_btn = new Gtk.Button.with_label ("Download / Verify");
+            download_btn.valign = Gtk.Align.CENTER;
+            download_row.add_suffix (download_btn);
+            managed_expander.add_row (download_row);
+
+            var server_row = new Adw.ActionRow ();
+            server_row.title = "Managed llama-server";
+            var server_btn = new Gtk.Button.with_label (
+                engine_ctrl.is_managed_running ? "Stop Server" : "Start Server"
+            );
+            server_btn.valign = Gtk.Align.CENTER;
+            server_row.add_suffix (server_btn);
+            managed_expander.add_row (server_row);
+
+            LocalModelPreset? get_selected_preset () {
+                uint idx = preset_row.selected;
+                if (idx >= catalog.size) return null;
+                return catalog[(int) idx];
+            }
+
+            void refresh_preset_status () {
+                var preset = get_selected_preset ();
+                if (preset == null) return;
+                string? local_path = LocalModelManager.find_downloaded_model_path (preset);
+                if (local_path != null) {
+                    download_row.subtitle = "Downloaded • %s".printf (preset.strengths);
+                    download_btn.label = "Verify";
+                    server_btn.sensitive = true;
+                } else {
+                    download_row.subtitle = "Not downloaded • %s".printf (preset.strengths);
+                    download_btn.label = "Download";
+                    server_btn.sensitive = engine_ctrl.is_managed_running;
+                }
+                server_btn.label = engine_ctrl.is_managed_running ? "Stop Server" : "Start Server";
+                if (engine_ctrl.is_managed_running) {
+                    server_row.subtitle = "Running at %s (%s)".printf (
+                        engine_ctrl.active_endpoint,
+                        engine_ctrl.active_model_name
+                    );
+                } else {
+                    server_row.subtitle = "Stopped (port 8081)";
+                }
+            }
+
+            refresh_preset_status ();
+
+            preset_row.notify["selected"].connect (() => {
+                refresh_preset_status ();
+            });
+
+            model_mgr.download_progress.connect ((model_id, fraction, status) => {
+                var sel = get_selected_preset ();
+                if (sel != null && sel.id == model_id) {
+                    download_row.subtitle = "Downloading: %d%% (%s)".printf (
+                        (int) (fraction * 100.0), status
+                    );
+                }
+            });
+
+            download_btn.clicked.connect (() => {
+                var preset = get_selected_preset ();
+                if (preset == null) return;
+                download_btn.sensitive = false;
+                download_row.subtitle = "Fetching model metadata from Hugging Face...";
+                model_mgr.download_model_async.begin (preset, null, (obj, res) => {
+                    try {
+                        string path = model_mgr.download_model_async.end (res);
+                        download_row.subtitle = "Ready: %s".printf (GLib.Path.get_basename (path));
+                    } catch (GLib.Error e) {
+                        download_row.subtitle = "Error: %s".printf (e.message);
+                    }
+                    download_btn.sensitive = true;
+                    refresh_preset_status ();
+                });
+            });
+
+            engine_ctrl.status_updated.connect ((status_text, is_busy, progress_fraction) => {
+                server_row.subtitle = status_text;
+                if (!is_busy) {
+                    server_btn.label = engine_ctrl.is_managed_running ? "Stop Server" : "Start Server";
+                }
+            });
+
+            server_btn.clicked.connect (() => {
+                if (engine_ctrl.is_managed_running) {
+                    engine_ctrl.stop_daemon ();
+                    refresh_preset_status ();
+                    return;
+                }
+                var preset = get_selected_preset ();
+                if (preset == null) return;
+                string? model_path = LocalModelManager.find_downloaded_model_path (preset);
+                if (model_path == null) {
+                    server_row.subtitle = "Download the selected GGUF model first.";
+                    return;
+                }
+                server_btn.sensitive = false;
+                server_row.subtitle = "Starting managed llama-server...";
+                engine_ctrl.start_managed_server_async.begin (model_path, true, ElrondComputeMode.AUTO, (obj, res) => {
+                    bool ok = engine_ctrl.start_managed_server_async.end (res);
+                    server_btn.sensitive = true;
+                    if (ok) {
+                        ai.set_provider_config (
+                            ElrondProvider.LLAMA_CPP,
+                            engine_ctrl.active_endpoint,
+                            engine_ctrl.active_model_name,
+                            ""
+                        );
+                        ai.active_provider = ElrondProvider.LLAMA_CPP;
+                        for (uint i = 0; i < all_providers.length; i++) {
+                            if (all_providers[i] == ElrondProvider.LLAMA_CPP) {
+                                provider_row.selected = i;
+                                break;
+                            }
+                        }
+                        load_provider_fields (ElrondProvider.LLAMA_CPP);
+                    }
+                    refresh_preset_status ();
+                });
+            });
+
+            local_group.add (managed_expander);
+            ai_page.add (local_group);
             add (ai_page);
         }
     }

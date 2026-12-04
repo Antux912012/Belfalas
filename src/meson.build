@@ -32,6 +32,10 @@ core_sources = files (
     'Services/ThemeProjector.vala',
     'Services/MarkdownRenderer.vala',
     'Services/ElrondAiService.vala',
+    'Services/Elrond/ElrondHardwareProbe.vala',
+    'Services/Elrond/ElrondOptimizer.vala',
+    'Services/Elrond/LocalModelManager.vala',
+    'Services/Elrond/ElrondEngineController.vala',
     'Engines/Beamer/BeamerLogParser.vala',
 )
 

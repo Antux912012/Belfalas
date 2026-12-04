@@ -58,6 +58,90 @@ namespace Belfalas.Widgets {
         }
     }
 
+    private class AnimatedSlideSlot : Adw.Bin {
+        public double anim_scale { get; set; default = 1.0; }
+        public double anim_opacity { get; set; default = 1.0; }
+        public double anim_offset_x { get; set; default = 0.0; }
+        public double anim_offset_y { get; set; default = 0.0; }
+        public double anim_skew_y { get; set; default = 0.0; }
+        public double anim_clip_progress { get; set; default = 1.0; }
+
+        construct {
+            hexpand = true;
+            vexpand = true;
+        }
+
+        public void reset_animation_state () {
+            anim_scale = 1.0;
+            anim_opacity = 1.0;
+            anim_offset_x = 0.0;
+            anim_offset_y = 0.0;
+            anim_skew_y = 0.0;
+            anim_clip_progress = 1.0;
+            queue_draw ();
+        }
+
+        protected override void snapshot (Gtk.Snapshot snapshot) {
+            int w = get_width ();
+            int h = get_height ();
+            if (w <= 0 || h <= 0) {
+                base.snapshot (snapshot);
+                return;
+            }
+
+            bool has_clip = anim_clip_progress < 0.999;
+            bool has_opacity = anim_opacity < 0.999;
+            bool has_transform = Math.fabs (anim_scale - 1.0) > 0.0005 ||
+                                 Math.fabs (anim_offset_x) > 0.0005 ||
+                                 Math.fabs (anim_offset_y) > 0.0005 ||
+                                 Math.fabs (anim_skew_y) > 0.0005;
+
+            if (has_clip) {
+                var clip_rect = Graphene.Rect () {
+                    origin = Graphene.Point () { x = 0.0f, y = 0.0f },
+                    size = Graphene.Size () {
+                        width = (float) (w * anim_clip_progress.clamp (0.0, 1.0)),
+                        height = (float) h
+                    }
+                };
+                snapshot.push_clip (clip_rect);
+            }
+
+            if (has_opacity) {
+                snapshot.push_opacity (anim_opacity.clamp (0.0, 1.0));
+            }
+
+            if (has_transform) {
+                snapshot.save ();
+                float cx = w * 0.5f;
+                float cy = h * 0.5f;
+                var t = new Gsk.Transform ();
+                t = t.translate (Graphene.Point () {
+                    x = cx + (float) (anim_offset_x * w),
+                    y = cy + (float) (anim_offset_y * h)
+                });
+                if (Math.fabs (anim_skew_y) > 0.0005) {
+                    t = t.skew (0.0f, (float) anim_skew_y);
+                }
+                t = t.scale ((float) anim_scale, (float) anim_scale);
+                t = t.translate (Graphene.Point () { x = -cx, y = -cy });
+                snapshot.transform (t);
+            }
+
+            base.snapshot (snapshot);
+
+            if (has_transform) {
+                snapshot.restore ();
+            }
+            if (has_opacity) {
+                snapshot.pop ();
+            }
+            if (has_clip) {
+                snapshot.pop ();
+            }
+        }
+    }
+
     public class AudienceWindow : Gtk.Window {
         public signal void next_requested ();
         public signal void prev_requested ();
@@ -69,9 +153,10 @@ namespace Belfalas.Widgets {
 
         private Gtk.Overlay root_overlay;
         private Gtk.Stack slide_stack;
-        private Gtk.Box slot_a;
-        private Gtk.Box slot_b;
+        private AnimatedSlideSlot slot_a;
+        private AnimatedSlideSlot slot_b;
         private bool using_slot_a = true;
+        private Adw.TimedAnimation? active_animation = null;
 
         private Gtk.DrawingArea blank_overlay;
         private LaserOverlayWidget laser_overlay;
@@ -105,13 +190,8 @@ namespace Belfalas.Widgets {
             slide_stack.vexpand = true;
             slide_stack.transition_duration = 250;
 
-            slot_a = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
-            slot_a.hexpand = true;
-            slot_a.vexpand = true;
-
-            slot_b = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
-            slot_b.hexpand = true;
-            slot_b.vexpand = true;
+            slot_a = new AnimatedSlideSlot ();
+            slot_b = new AnimatedSlideSlot ();
 
             slide_stack.add_named (slot_a, "a");
             slide_stack.add_named (slot_b, "b");
@@ -205,6 +285,10 @@ namespace Belfalas.Widgets {
         }
 
         private void cleanup_presentation_state () {
+            if (active_animation != null) {
+                active_animation.pause ();
+                active_animation = null;
+            }
             if (idle_cursor_source != 0) {
                 GLib.Source.remove (idle_cursor_source);
                 idle_cursor_source = 0;
@@ -320,30 +404,70 @@ namespace Belfalas.Widgets {
             }
         }
 
-        public void set_slide_paintable (Gdk.Paintable paintable, SlideTransition transition = SlideTransition.CROSSFADE) {
+        public void set_slide_paintable (
+            Gdk.Paintable paintable,
+            SlideTransition transition = SlideTransition.CROSSFADE,
+            int duration_ms = 350,
+            BuildAnimation build_reveal = BuildAnimation.NONE,
+            int build_duration_ms = 250
+        ) {
             var pic = new Gtk.Picture.for_paintable (paintable);
             pic.content_fit = Gtk.ContentFit.CONTAIN;
             pic.hexpand = true;
             pic.vexpand = true;
-            set_slide_widget (pic, transition);
+            set_slide_widget (pic, transition, duration_ms, build_reveal, build_duration_ms);
         }
 
-        public void set_slide_widget (Gtk.Widget widget, SlideTransition transition = SlideTransition.CROSSFADE) {
-            slide_stack.transition_type = resolve_transition (transition);
-
-            Gtk.Box target_slot = using_slot_a ? slot_b : slot_a;
-            while (target_slot.get_first_child () != null) {
-                target_slot.remove (target_slot.get_first_child ());
+        public void set_slide_widget (
+            Gtk.Widget widget,
+            SlideTransition transition = SlideTransition.CROSSFADE,
+            int duration_ms = 350,
+            BuildAnimation build_reveal = BuildAnimation.NONE,
+            int build_duration_ms = 250
+        ) {
+            if (active_animation != null) {
+                active_animation.pause ();
+                active_animation = null;
             }
-            target_slot.append (widget);
+            slot_a.reset_animation_state ();
+            slot_b.reset_animation_state ();
+
+            bool enable_anim = animations_enabled ();
+            int clamped_dur = duration_ms.clamp (50, 5000);
+            slide_stack.transition_duration = (uint) clamped_dur;
+
+            bool custom_slide_anim = enable_anim && (
+                transition == SlideTransition.ZOOM_IN ||
+                transition == SlideTransition.CUBE_ROTATE ||
+                transition == SlideTransition.MAGIC_FADE
+            );
+
+            slide_stack.transition_type = custom_slide_anim
+                ? Gtk.StackTransitionType.NONE
+                : resolve_transition (transition, enable_anim);
+
+            AnimatedSlideSlot target_slot = using_slot_a ? slot_b : slot_a;
+            target_slot.child = widget;
 
             slide_stack.visible_child_name = using_slot_a ? "b" : "a";
             using_slot_a = !using_slot_a;
+
+            if (!enable_anim) return;
+
+            if (custom_slide_anim) {
+                play_custom_slide_animation (target_slot, transition, clamped_dur);
+            } else if (build_reveal != BuildAnimation.NONE && build_reveal != BuildAnimation.APPEAR) {
+                play_build_reveal_animation (target_slot, build_reveal, build_duration_ms.clamp (50, 5000));
+            }
         }
 
-        private Gtk.StackTransitionType resolve_transition (SlideTransition transition) {
+        private bool animations_enabled () {
             var gtk_settings = Gtk.Settings.get_default ();
-            if (gtk_settings != null && !gtk_settings.gtk_enable_animations) {
+            return gtk_settings == null || gtk_settings.gtk_enable_animations;
+        }
+
+        private Gtk.StackTransitionType resolve_transition (SlideTransition transition, bool enable_anim) {
+            if (!enable_anim) {
                 return Gtk.StackTransitionType.NONE;
             }
 
@@ -353,10 +477,102 @@ namespace Belfalas.Widgets {
                 case SlideTransition.SLIDE_RIGHT: return Gtk.StackTransitionType.SLIDE_RIGHT;
                 case SlideTransition.SLIDE_UP: return Gtk.StackTransitionType.SLIDE_UP;
                 case SlideTransition.SLIDE_DOWN: return Gtk.StackTransitionType.SLIDE_DOWN;
+                case SlideTransition.MOVE_IN_LEFT: return Gtk.StackTransitionType.OVER_LEFT;
+                case SlideTransition.REVEAL_LEFT: return Gtk.StackTransitionType.UNDER_LEFT;
                 case SlideTransition.NONE:
                 default:
                     return Gtk.StackTransitionType.NONE;
             }
+        }
+
+        private void play_custom_slide_animation (
+            AnimatedSlideSlot slot,
+            SlideTransition transition,
+            int duration_ms
+        ) {
+            var target = new Adw.CallbackAnimationTarget ((progress) => {
+                switch (transition) {
+                    case SlideTransition.ZOOM_IN:
+                        slot.anim_scale = 0.85 + 0.15 * progress;
+                        slot.anim_opacity = progress;
+                        break;
+                    case SlideTransition.CUBE_ROTATE:
+                        slot.anim_offset_x = 0.35 * (1.0 - progress);
+                        slot.anim_scale = 0.88 + 0.12 * progress;
+                        slot.anim_skew_y = 0.12 * (1.0 - progress);
+                        slot.anim_opacity = 0.25 + 0.75 * progress;
+                        break;
+                    case SlideTransition.MAGIC_FADE:
+                        slot.anim_scale = 0.96 + 0.04 * progress;
+                        slot.anim_opacity = progress;
+                        break;
+                    default:
+                        break;
+                }
+                slot.queue_draw ();
+            });
+
+            var anim = new Adw.TimedAnimation (slot, 0.0, 1.0, (uint) duration_ms, target);
+            if (transition == SlideTransition.CUBE_ROTATE) {
+                anim.easing = Adw.Easing.EASE_IN_OUT_CUBIC;
+            } else if (transition == SlideTransition.MAGIC_FADE) {
+                anim.easing = Adw.Easing.EASE_IN_OUT_SINE;
+            } else {
+                anim.easing = Adw.Easing.EASE_OUT_CUBIC;
+            }
+
+            anim.done.connect (() => {
+                slot.reset_animation_state ();
+                if (active_animation == anim) {
+                    active_animation = null;
+                }
+            });
+
+            active_animation = anim;
+            anim.play ();
+        }
+
+        private void play_build_reveal_animation (
+            AnimatedSlideSlot slot,
+            BuildAnimation build_reveal,
+            int duration_ms
+        ) {
+            var target = new Adw.CallbackAnimationTarget ((progress) => {
+                switch (build_reveal) {
+                    case BuildAnimation.DISSOLVE:
+                        slot.anim_opacity = progress;
+                        break;
+                    case BuildAnimation.MOVE_IN:
+                        slot.anim_offset_x = 0.18 * (1.0 - progress);
+                        slot.anim_opacity = progress;
+                        break;
+                    case BuildAnimation.POP:
+                        slot.anim_scale = 0.82 + 0.18 * progress;
+                        slot.anim_opacity = progress.clamp (0.0, 1.0);
+                        break;
+                    case BuildAnimation.WIPE:
+                        slot.anim_clip_progress = progress;
+                        break;
+                    default:
+                        break;
+                }
+                slot.queue_draw ();
+            });
+
+            var anim = new Adw.TimedAnimation (slot, 0.0, 1.0, (uint) duration_ms, target);
+            anim.easing = (build_reveal == BuildAnimation.POP)
+                ? Adw.Easing.EASE_OUT_BACK
+                : Adw.Easing.EASE_OUT_CUBIC;
+
+            anim.done.connect (() => {
+                slot.reset_animation_state ();
+                if (active_animation == anim) {
+                    active_animation = null;
+                }
+            });
+
+            active_animation = anim;
+            anim.play ();
         }
     }
 }

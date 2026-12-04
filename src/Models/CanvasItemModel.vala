@@ -29,9 +29,57 @@ namespace Belfalas.Models {
         }
     }
 
+    public enum BuildAnimation {
+        NONE,
+        APPEAR,
+        DISSOLVE,
+        MOVE_IN,
+        POP,
+        WIPE;
+
+        public string label () {
+            switch (this) {
+                case NONE: return "None";
+                case APPEAR: return "Appear";
+                case DISSOLVE: return "Dissolve";
+                case MOVE_IN: return "Move In";
+                case POP: return "Pop";
+                case WIPE: return "Wipe";
+                default: return "Appear";
+            }
+        }
+
+        public new string to_string () {
+            switch (this) {
+                case NONE: return "none";
+                case APPEAR: return "appear";
+                case DISSOLVE: return "dissolve";
+                case MOVE_IN: return "move-in";
+                case POP: return "pop";
+                case WIPE: return "wipe";
+                default: return "appear";
+            }
+        }
+
+        public static BuildAnimation from_string (string? id) {
+            if (id == null) return APPEAR;
+            switch (id.strip ().down ()) {
+                case "none": return NONE;
+                case "appear": return APPEAR;
+                case "dissolve": return DISSOLVE;
+                case "move-in": return MOVE_IN;
+                case "pop": return POP;
+                case "wipe": return WIPE;
+                default: return APPEAR;
+            }
+        }
+    }
+
     public class CanvasItemModel : GLib.Object {
         public string id { get; set; }
         public int build_step { get; set; default = 0; }
+        public BuildAnimation build_animation { get; set; default = BuildAnimation.APPEAR; }
+        public int build_duration_ms { get; set; default = 250; }
         public CanvasItemType item_type { get; set; default = CanvasItemType.TEXT; }
 
         public double x { get; set; default = 0.0; }
@@ -67,6 +115,8 @@ namespace Belfalas.Models {
                 copy.id = this.id;
             }
             copy.build_step = this.build_step;
+            copy.build_animation = this.build_animation;
+            copy.build_duration_ms = this.build_duration_ms;
             copy.x = this.x;
             copy.y = this.y;
             copy.width = this.width;
@@ -83,6 +133,10 @@ namespace Belfalas.Models {
             copy.asset_id = this.asset_id;
             copy.fit_mode = this.fit_mode;
             return copy;
+        }
+
+        public CanvasItemModel clone (bool new_id = true) {
+            return clone_item (new_id);
         }
     }
 }

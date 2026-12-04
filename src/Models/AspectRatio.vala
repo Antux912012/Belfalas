@@ -116,7 +116,29 @@ namespace Belfalas.Models {
         SLIDE_LEFT,
         SLIDE_RIGHT,
         SLIDE_UP,
-        SLIDE_DOWN;
+        SLIDE_DOWN,
+        MOVE_IN_LEFT,
+        REVEAL_LEFT,
+        ZOOM_IN,
+        CUBE_ROTATE,
+        MAGIC_FADE;
+
+        public string label () {
+            switch (this) {
+                case NONE: return "None";
+                case CROSSFADE: return "Crossfade";
+                case SLIDE_LEFT: return "Slide Left";
+                case SLIDE_RIGHT: return "Slide Right";
+                case SLIDE_UP: return "Slide Up";
+                case SLIDE_DOWN: return "Slide Down";
+                case MOVE_IN_LEFT: return "Move In";
+                case REVEAL_LEFT: return "Reveal";
+                case ZOOM_IN: return "Zoom In";
+                case CUBE_ROTATE: return "Cube Rotate";
+                case MAGIC_FADE: return "Magic Fade";
+                default: return "None";
+            }
+        }
 
         public string to_string_id () {
             switch (this) {
@@ -126,20 +148,38 @@ namespace Belfalas.Models {
                 case SLIDE_RIGHT: return "slide-right";
                 case SLIDE_UP: return "slide-up";
                 case SLIDE_DOWN: return "slide-down";
+                case MOVE_IN_LEFT: return "move-in-left";
+                case REVEAL_LEFT: return "reveal-left";
+                case ZOOM_IN: return "zoom-in";
+                case CUBE_ROTATE: return "cube-rotate";
+                case MAGIC_FADE: return "magic-fade";
                 default: return "none";
             }
         }
 
+        public new string to_string () {
+            return to_string_id ();
+        }
+
         public static SlideTransition from_string_id (string? id) {
             if (id == null) return NONE;
-            switch (id.strip ()) {
+            switch (id.strip ().down ()) {
                 case "crossfade": return CROSSFADE;
                 case "slide-left": return SLIDE_LEFT;
                 case "slide-right": return SLIDE_RIGHT;
                 case "slide-up": return SLIDE_UP;
                 case "slide-down": return SLIDE_DOWN;
+                case "move-in-left": return MOVE_IN_LEFT;
+                case "reveal-left": return REVEAL_LEFT;
+                case "zoom-in": return ZOOM_IN;
+                case "cube-rotate": return CUBE_ROTATE;
+                case "magic-fade": return MAGIC_FADE;
                 default: return NONE;
             }
+        }
+
+        public static SlideTransition from_string (string? id) {
+            return from_string_id (id);
         }
 
         public static SlideTransition from_spice_int (int val) {
@@ -149,6 +189,11 @@ namespace Belfalas.Models {
                 case 3: return SLIDE_RIGHT;
                 case 4: return SLIDE_UP;
                 case 5: return SLIDE_DOWN;
+                case 6: return MOVE_IN_LEFT;
+                case 7: return REVEAL_LEFT;
+                case 8: return ZOOM_IN;
+                case 9: return CUBE_ROTATE;
+                case 10: return MAGIC_FADE;
                 default: return NONE;
             }
         }

@@ -9,7 +9,8 @@ int main (string[] args) {
 
     Test.add_func ("/elrond/provider-presets", () => {
         var all = ElrondProvider.all ();
-        assert (all.length == 10);
+        assert (all.length == 11);
+        assert (ElrondProvider.from_string_id ("amazon_ergo") == ElrondProvider.AMAZON_ERGO);
         foreach (var prov in all) {
             string id = prov.to_string_id ();
             assert (ElrondProvider.from_string_id (id) == prov);

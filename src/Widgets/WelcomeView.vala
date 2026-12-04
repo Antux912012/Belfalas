@@ -19,6 +19,7 @@ namespace Belfalas.Widgets {
         }
 
         construct {
+            add_css_class ("belfalas-welcome-view");
             var scrolled = new Gtk.ScrolledWindow ();
             scrolled.vexpand = true;
             scrolled.hexpand = true;
@@ -66,14 +67,17 @@ namespace Belfalas.Widgets {
             var new_btn = new Gtk.Button.with_label ("New Presentation");
             new_btn.add_css_class ("suggested-action");
             new_btn.add_css_class ("pill");
+            new_btn.add_css_class ("belfalas-hero-btn");
             new_btn.clicked.connect (() => new_presentation_requested (EngineKind.CANVAS));
 
             var open_btn = new Gtk.Button.with_label ("Open…");
             open_btn.add_css_class ("pill");
+            open_btn.add_css_class ("belfalas-hero-btn");
             open_btn.clicked.connect (() => open_file_requested ());
 
             var import_btn = new Gtk.Button.with_label ("Import Deck / Imladris (.qmd/.pptx)");
             import_btn.add_css_class ("pill");
+            import_btn.add_css_class ("belfalas-hero-btn");
             import_btn.tooltip_text = "Import Quarto (.qmd), Markdown (.md), LaTeX (.tex), PowerPoint, ODP, Keynote, or Spice-Up decks";
             import_btn.clicked.connect (() => open_file_requested ());
 
