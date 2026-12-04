@@ -280,6 +280,14 @@ namespace Belfalas {
             about.comments = "Craft clear slides, visually or in code.\n\nThis program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.";
             about.copyright = "© 2026 Antonio De Gaetano";
             about.license_type = Gtk.License.GPL_3_0;
+            about.website = "https://github.com/Antux912012/Belfalas";
+            about.issue_url = "https://github.com/Antux912012/Belfalas/issues";
+            about.add_link ("Imladris Scientific Workbench (Middle-Earth Suite)", "https://github.com/Antux912012/imladris");
+            about.add_link ("Imladris on Web (Middle-Earth Suite)", "https://github.com/Antux912012/imladris-on-web");
+            about.add_credit_section ("Middle-Earth Suite (Sister Projects)", {
+                "Imladris — Scientific Notebook, Bioinformatics & Quarto IDE",
+                "Imladris on Web — Collaborative Browser Workbench"
+            });
             about.add_credit_section ("Inspired By", { "Spice-Up (Felipe Escoto)" });
             about.add_credit_section ("Background Patterns", { "SubtlePatterns (CC BY-SA 3.0)" });
             about.present (active_window);
