@@ -12,6 +12,7 @@ namespace Belfalas.Engines.Beamer {
         private Adw.Banner untrusted_banner;
         private Adw.Banner error_banner;
         private Gtk.Button compile_btn;
+        private Gtk.ToggleButton engine_badge_btn;
         private Gtk.MenuButton insert_btn;
         private Gtk.Popover insert_popover;
 
@@ -19,6 +20,8 @@ namespace Belfalas.Engines.Beamer {
         private GtkSource.View tex_view;
         private Gtk.ScrolledWindow diag_scroller;
         private Gtk.ListBox diag_list;
+        private Gtk.ScrolledWindow log_scroller;
+        private Gtk.TextView log_view;
 
         private BeamerPreviewView preview_view;
         private BeamerCompiler compiler;
@@ -80,13 +83,25 @@ namespace Belfalas.Engines.Beamer {
             insert_btn = new Gtk.MenuButton ();
             insert_btn.label = "+ Insert";
             insert_btn.add_css_class ("flat");
-            build_insert_popover ();
+            insert_popover = new Gtk.Popover ();
+            insert_popover.show.connect (populate_insert_popover);
+            populate_insert_popover ();
             insert_btn.popover = insert_popover;
+
+            engine_badge_btn = new Gtk.ToggleButton.with_label (
+                BeamerCompiler.find_pdflatex () != null ? "pdflatex" : "Built-in Preview"
+            );
+            engine_badge_btn.add_css_class ("flat");
+            engine_badge_btn.add_css_class ("caption");
+            engine_badge_btn.tooltip_text = "Toggle raw compile log";
+            engine_badge_btn.hexpand = true;
+            engine_badge_btn.halign = Gtk.Align.END;
+            engine_badge_btn.toggled.connect (() => {
+                log_scroller.visible = engine_badge_btn.active;
+            });
 
             compile_btn = new Gtk.Button.with_label ("Compile");
             compile_btn.add_css_class ("suggested-action");
-            compile_btn.hexpand = true;
-            compile_btn.halign = Gtk.Align.END;
             compile_btn.clicked.connect (() => {
                 if (presentation != null && presentation.beamer_deck != null) {
                     presentation.beamer_deck.trusted_for_autocompile = true;
@@ -96,6 +111,7 @@ namespace Belfalas.Engines.Beamer {
             });
 
             toolbar.append (insert_btn);
+            toolbar.append (engine_badge_btn);
             toolbar.append (compile_btn);
             left_box.append (toolbar);
             left_box.append (new Gtk.Separator (Gtk.Orientation.HORIZONTAL));
@@ -145,6 +161,25 @@ namespace Belfalas.Engines.Beamer {
             diag_scroller.set_child (diag_list);
             left_box.append (diag_scroller);
 
+            // Raw compile log drawer
+            log_view = new Gtk.TextView ();
+            log_view.editable = false;
+            log_view.cursor_visible = false;
+            log_view.monospace = true;
+            log_view.wrap_mode = Gtk.WrapMode.WORD_CHAR;
+            log_view.top_margin = 6;
+            log_view.bottom_margin = 6;
+            log_view.left_margin = 8;
+            log_view.right_margin = 8;
+
+            log_scroller = new Gtk.ScrolledWindow ();
+            log_scroller.set_policy (Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC);
+            log_scroller.max_content_height = 160;
+            log_scroller.propagate_natural_height = true;
+            log_scroller.visible = false;
+            log_scroller.set_child (log_view);
+            left_box.append (log_scroller);
+
             paned.start_child = left_box;
 
             // Right pane: PDF preview
@@ -163,8 +198,7 @@ namespace Belfalas.Engines.Beamer {
             });
         }
 
-        private void build_insert_popover () {
-            insert_popover = new Gtk.Popover ();
+        private void populate_insert_popover () {
             var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 2);
             box.margin_top = 4;
             box.margin_bottom = 4;
@@ -179,8 +213,26 @@ namespace Belfalas.Engines.Beamer {
                 "\n\\begin{alertblock}{Important}\n  Key takeaway here.\n\\end{alertblock}\n");
             add_snippet_button (box, "Equation",
                 "\n\\begin{equation}\n  E = mc^2\n\\end{equation}\n");
-            add_snippet_button (box, "Figure",
-                "\n\\begin{figure}\n  \\centering\n  \\includegraphics[width=0.8\\textwidth]{assets/image.png}\n  \\caption{Caption}\n\\end{figure}\n");
+
+            bool added_asset_fig = false;
+            if (presentation != null) {
+                var assets_list = presentation.assets.list_all ();
+                if (assets_list.size > 0) {
+                    var sorted = new Gee.ArrayList<AssetEntry> ();
+                    sorted.add_all (assets_list);
+                    sorted.sort ((a, b) => strcmp (a.filename, b.filename));
+                    foreach (var entry in sorted) {
+                        add_snippet_button (box, "Figure: " + entry.filename,
+                            "\n\\begin{figure}\n  \\centering\n  \\includegraphics[width=0.8\\textwidth]{assets/%s}\n  \\caption{Caption}\n\\end{figure}\n".printf (entry.filename));
+                    }
+                    added_asset_fig = true;
+                }
+            }
+            if (!added_asset_fig) {
+                add_snippet_button (box, "Figure",
+                    "\n\\begin{figure}\n  \\centering\n  \\includegraphics[width=0.8\\textwidth]{assets/image.png}\n  \\caption{Caption}\n\\end{figure}\n");
+            }
+
             add_snippet_button (box, "Pause", "\\pause\n");
 
             insert_popover.set_child (box);
@@ -214,6 +266,9 @@ namespace Belfalas.Engines.Beamer {
             cancel_pending_compile ();
             clear_diagnostics ();
             error_banner.revealed = false;
+            log_view.buffer.text = "";
+            engine_badge_btn.active = false;
+            log_scroller.visible = false;
 
             loading_buffer = true;
             if (pres != null) {
@@ -262,6 +317,14 @@ namespace Belfalas.Engines.Beamer {
                 if (is_disposed || cancellable.is_cancelled ()) return;
 
                 compile_btn.sensitive = true;
+                log_view.buffer.text = result.log_text;
+                if (result.log_text.contains ("built-in Belfalas Beamer PDF engine")) {
+                    engine_badge_btn.label = "Built-in Preview";
+                } else if (BeamerCompiler.find_pdflatex () != null) {
+                    engine_badge_btn.label = "pdflatex";
+                } else {
+                    engine_badge_btn.label = "Built-in Preview";
+                }
                 update_diagnostics (result.diagnostics);
 
                 if (result.success && result.pdf_bytes != null) {

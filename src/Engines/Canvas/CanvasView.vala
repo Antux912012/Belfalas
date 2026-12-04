@@ -272,6 +272,8 @@ namespace Belfalas.Engines.Canvas {
                     drag_orig_y = w.item.y;
                     drag_orig_w = w.item.width;
                     drag_orig_h = w.item.height;
+                    cached_x_snap_targets = collect_x_snap_targets (w.item);
+                    cached_y_snap_targets = collect_y_snap_targets (w.item);
                 });
 
                 widget.resize_updated.connect ((w, hid, dx_px, dy_px, shift) => {
@@ -282,6 +284,8 @@ namespace Belfalas.Engines.Canvas {
                 });
 
                 widget.resize_finished.connect ((w, hid, old_x, old_y, old_w, old_h) => {
+                    cached_x_snap_targets = null;
+                    cached_y_snap_targets = null;
                     clear_snap_lines ();
                     if (Math.fabs (w.item.x - old_x) > 0.1
                         || Math.fabs (w.item.y - old_y) > 0.1
@@ -387,7 +391,87 @@ namespace Belfalas.Engines.Canvas {
                 h = new_h;
             }
 
-            if (shift_pressed && drag_orig_h > 0.0 && drag_orig_w > 0.0) {
+            has_snap_x = false;
+            has_snap_y = false;
+
+            if (!shift_pressed) {
+                double[] x_targets = cached_x_snap_targets ?? collect_x_snap_targets (item);
+                double[] y_targets = cached_y_snap_targets ?? collect_y_snap_targets (item);
+
+                if (east || west) {
+                    double best_diff = SNAP_THRESHOLD + 1.0;
+                    double snapped_x = x;
+                    double snapped_w = w;
+                    double right_edge = drag_orig_x + drag_orig_w;
+                    double active_edge = east ? (x + w) : x;
+                    double center_x = x + w / 2.0;
+
+                    foreach (double target in x_targets) {
+                        double edge_diff = target - active_edge;
+                        if (Math.fabs (edge_diff) <= SNAP_THRESHOLD && Math.fabs (edge_diff) < Math.fabs (best_diff)) {
+                            double cand_w = east ? (target - x) : (right_edge - target);
+                            if (cand_w >= MIN_ITEM_SIZE) {
+                                best_diff = edge_diff;
+                                snapped_x = east ? x : target;
+                                snapped_w = cand_w;
+                                has_snap_x = true;
+                                snap_x_virtual = target;
+                            }
+                        }
+
+                        double center_diff = target - center_x;
+                        if (Math.fabs (center_diff) <= SNAP_THRESHOLD && Math.fabs (center_diff) < Math.fabs (best_diff)) {
+                            double cand_w = east ? (2.0 * (target - x)) : (2.0 * (right_edge - target));
+                            if (cand_w >= MIN_ITEM_SIZE) {
+                                best_diff = center_diff;
+                                snapped_x = east ? x : (right_edge - cand_w);
+                                snapped_w = cand_w;
+                                has_snap_x = true;
+                                snap_x_virtual = target;
+                            }
+                        }
+                    }
+                    x = snapped_x;
+                    w = snapped_w;
+                }
+
+                if (south || north) {
+                    double best_diff = SNAP_THRESHOLD + 1.0;
+                    double snapped_y = y;
+                    double snapped_h = h;
+                    double bottom_edge = drag_orig_y + drag_orig_h;
+                    double active_edge = south ? (y + h) : y;
+                    double center_y = y + h / 2.0;
+
+                    foreach (double target in y_targets) {
+                        double edge_diff = target - active_edge;
+                        if (Math.fabs (edge_diff) <= SNAP_THRESHOLD && Math.fabs (edge_diff) < Math.fabs (best_diff)) {
+                            double cand_h = south ? (target - y) : (bottom_edge - target);
+                            if (cand_h >= MIN_ITEM_SIZE) {
+                                best_diff = edge_diff;
+                                snapped_y = south ? y : target;
+                                snapped_h = cand_h;
+                                has_snap_y = true;
+                                snap_y_virtual = target;
+                            }
+                        }
+
+                        double center_diff = target - center_y;
+                        if (Math.fabs (center_diff) <= SNAP_THRESHOLD && Math.fabs (center_diff) < Math.fabs (best_diff)) {
+                            double cand_h = south ? (2.0 * (target - y)) : (2.0 * (bottom_edge - target));
+                            if (cand_h >= MIN_ITEM_SIZE) {
+                                best_diff = center_diff;
+                                snapped_y = south ? y : (bottom_edge - cand_h);
+                                snapped_h = cand_h;
+                                has_snap_y = true;
+                                snap_y_virtual = target;
+                            }
+                        }
+                    }
+                    y = snapped_y;
+                    h = snapped_h;
+                }
+            } else if (drag_orig_h > 0.0 && drag_orig_w > 0.0) {
                 double ratio = drag_orig_w / drag_orig_h;
                 double min_w = Math.fmax (MIN_ITEM_SIZE, MIN_ITEM_SIZE * ratio);
                 double min_h = Math.fmax (MIN_ITEM_SIZE, MIN_ITEM_SIZE / ratio);
@@ -476,7 +560,9 @@ namespace Belfalas.Engines.Canvas {
 
         private async void load_dropped_image_async (GLib.File file, string basename, double wx, double wy) {
             string? path = file.get_path ();
-            if (slide == null || current_assets == null) return;
+            var target_slide = slide;
+            var target_assets = current_assets;
+            if (target_slide == null || target_assets == null) return;
             try {
                 uint8[] contents;
                 yield file.load_contents_async (null, out contents, null);
@@ -486,44 +572,79 @@ namespace Belfalas.Engines.Canvas {
                 if (dot >= 0 && dot + 1 < basename.length) {
                     ext = basename.substring (dot + 1);
                 }
-                var entry = current_assets.add_bytes (bytes, ext);
+                var entry = target_assets.add_bytes (bytes, ext);
                 if (entry == null) return;
 
                 canvas_layout.compute_metrics (get_width (), get_height ());
                 double vx, vy;
                 canvas_layout.widget_to_virtual (wx, wy, out vx, out vy);
 
-                double max_w = 640.0;
-                double max_h = 420.0;
-                double item_w = max_w;
-                double item_h = max_h;
-                try {
-                    var texture = Gdk.Texture.from_bytes (bytes);
-                    int iw = texture.get_width ();
-                    int ih = texture.get_height ();
-                    if (iw > 0 && ih > 0) {
-                        double s = Math.fmin (max_w / (double) iw, max_h / (double) ih);
-                        item_w = (double) iw * s;
-                        item_h = (double) ih * s;
+                CanvasItemModel? placeholder = null;
+                int placeholder_idx = -1;
+                for (int i = target_slide.items.size - 1; i >= 0; i--) {
+                    var candidate = target_slide.items[i];
+                    if (candidate.item_type == CanvasItemType.SHAPE
+                        && candidate.width >= 150.0 && candidate.height >= 150.0
+                        && vx >= candidate.x && vx <= candidate.x + candidate.width
+                        && vy >= candidate.y && vy <= candidate.y + candidate.height) {
+                        placeholder = candidate;
+                        placeholder_idx = i;
+                        break;
                     }
-                } catch (GLib.Error e) {
                 }
 
                 var item = new CanvasItemModel (CanvasItemType.IMAGE);
                 item.asset_id = entry.id;
-                item.width = item_w;
-                item.height = item_h;
-                item.x = vx - item.width / 2.0;
-                item.y = vy - item.height / 2.0;
 
-                if (history != null) {
-                    history.push_and_execute (new AddItemCommand (slide, item));
+                if (placeholder != null) {
+                    item.x = placeholder.x;
+                    item.y = placeholder.y;
+                    item.width = placeholder.width;
+                    item.height = placeholder.height;
+                    item.border_radius = placeholder.border_radius;
+
+                    if (history != null) {
+                        var batch = new BatchCommand ("Replace Placeholder with Image");
+                        batch.add (new RemoveItemCommand (target_slide, placeholder));
+                        batch.add (new AddItemCommand (target_slide, item, placeholder_idx));
+                        history.push_and_execute (batch);
+                    } else {
+                        target_slide.items.remove_at (placeholder_idx);
+                        target_slide.items.insert (placeholder_idx, item);
+                    }
                 } else {
-                    slide.items.add (item);
+                    double max_w = 640.0;
+                    double max_h = 420.0;
+                    double item_w = max_w;
+                    double item_h = max_h;
+                    try {
+                        var texture = Gdk.Texture.from_bytes (bytes);
+                        int iw = texture.get_width ();
+                        int ih = texture.get_height ();
+                        if (iw > 0 && ih > 0) {
+                            double s = Math.fmin (max_w / (double) iw, max_h / (double) ih);
+                            item_w = (double) iw * s;
+                            item_h = (double) ih * s;
+                        }
+                    } catch (GLib.Error e) {
+                    }
+
+                    item.width = item_w;
+                    item.height = item_h;
+                    item.x = vx - item.width / 2.0;
+                    item.y = vy - item.height / 2.0;
+
+                    if (history != null) {
+                        history.push_and_execute (new AddItemCommand (target_slide, item));
+                    } else {
+                        target_slide.items.add (item);
+                    }
                 }
 
-                rebuild_item_widgets ();
-                select_item (item);
+                if (slide == target_slide) {
+                    rebuild_item_widgets ();
+                    select_item (item);
+                }
                 slide_modified ();
             } catch (GLib.Error e) {
                 warning ("Failed to load dropped image %s: %s", path ?? basename, e.message);

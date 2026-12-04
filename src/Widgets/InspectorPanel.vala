@@ -40,8 +40,13 @@ namespace Belfalas.Widgets {
         private Presentation? presentation = null;
         private SlideModel? current_slide = null;
         private CanvasItemModel? current_item = null;
+        private CanvasItemModel? last_selected_item = null;
         private HistoryManager? history = null;
         private bool updating = false;
+
+        private Gtk.Box nav_box;
+        private Gtk.ToggleButton slide_tab_btn;
+        private Gtk.ToggleButton item_tab_btn;
 
         private Adw.PreferencesPage page;
 
@@ -65,6 +70,10 @@ namespace Belfalas.Widgets {
 
         // Canvas Arrange group
         private Adw.PreferencesGroup arrange_group;
+        private Adw.SpinRow x_row;
+        private Adw.SpinRow y_row;
+        private Adw.SpinRow w_row;
+        private Adw.SpinRow h_row;
 
         // Canvas Shape group
         private Adw.PreferencesGroup shape_group;
@@ -154,6 +163,26 @@ namespace Belfalas.Widgets {
             title_lbl.xalign = 0.0f;
             header.append (title_lbl);
 
+            nav_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
+            nav_box.add_css_class ("linked");
+            nav_box.valign = Gtk.Align.CENTER;
+
+            slide_tab_btn = new Gtk.ToggleButton.with_label ("Slide");
+            slide_tab_btn.active = true;
+            slide_tab_btn.toggled.connect (() => {
+                if (!updating) update_visibility ();
+            });
+
+            item_tab_btn = new Gtk.ToggleButton.with_label ("Item");
+            item_tab_btn.set_group (slide_tab_btn);
+            item_tab_btn.toggled.connect (() => {
+                if (!updating) update_visibility ();
+            });
+
+            nav_box.append (slide_tab_btn);
+            nav_box.append (item_tab_btn);
+            header.append (nav_box);
+
             append (header);
             append (new Gtk.Separator (Gtk.Orientation.HORIZONTAL));
 
@@ -192,6 +221,16 @@ namespace Belfalas.Widgets {
             this.presentation = pres;
             this.current_slide = slide;
             this.current_item = item;
+            if (item != last_selected_item) {
+                last_selected_item = item;
+                updating = true;
+                if (item != null) {
+                    item_tab_btn.active = true;
+                } else {
+                    slide_tab_btn.active = true;
+                }
+                updating = false;
+            }
             sync_from_model ();
         }
 
@@ -241,7 +280,14 @@ namespace Belfalas.Widgets {
             pattern_row.notify["selected"].connect (() => {
                 if (updating || current_slide == null) return;
                 uint sel = pattern_row.selected;
-                current_slide.background_pattern = (sel == 0) ? null : Utils.KNOWN_PATTERNS[sel - 1];
+                string? old_val = current_slide.background_pattern;
+                string? new_val = (sel == 0) ? null : Utils.KNOWN_PATTERNS[sel - 1];
+                if (old_val == new_val) return;
+                var target = current_slide;
+                push_or_run (new LambdaCommand ("Change Slide Pattern",
+                    () => { target.background_pattern = new_val; },
+                    () => { target.background_pattern = old_val; }
+                ));
                 slide_changed ();
             });
             slide_group.add (pattern_row);
@@ -253,7 +299,14 @@ namespace Belfalas.Widgets {
                 if (updating || current_slide == null) return;
                 uint sel = transition_row.selected;
                 if (sel < TRANSITIONS.length) {
-                    current_slide.transition = TRANSITIONS[sel];
+                    SlideTransition old_val = current_slide.transition;
+                    SlideTransition new_val = TRANSITIONS[sel];
+                    if (old_val == new_val) return;
+                    var target = current_slide;
+                    push_or_run (new LambdaCommand ("Change Slide Transition",
+                        () => { target.transition = new_val; },
+                        () => { target.transition = old_val; }
+                    ));
                     slide_changed ();
                 }
             });
@@ -334,7 +387,14 @@ namespace Belfalas.Widgets {
                 if (updating || current_item == null) return;
                 uint sel = font_style_row.selected;
                 if (sel < FONT_STYLES.length) {
-                    current_item.font_style = FONT_STYLES[sel];
+                    string old_val = current_item.font_style;
+                    string new_val = FONT_STYLES[sel];
+                    if (old_val == new_val) return;
+                    var target = current_item;
+                    push_or_run (new LambdaCommand ("Change Font Style",
+                        () => { target.font_style = new_val; },
+                        () => { target.font_style = old_val; }
+                    ));
                     item_changed ();
                 }
             });
@@ -396,11 +456,7 @@ namespace Belfalas.Widgets {
 
             text_step_row = new Adw.SpinRow.with_range (0.0, 20.0, 1.0);
             text_step_row.title = "Build Step";
-            text_step_row.notify["value"].connect (() => {
-                if (updating || current_item == null) return;
-                current_item.build_step = (int) text_step_row.value;
-                item_changed ();
-            });
+            connect_build_step_row (text_step_row);
             text_group.add (text_step_row);
         }
 
@@ -441,11 +497,7 @@ namespace Belfalas.Widgets {
 
             shape_step_row = new Adw.SpinRow.with_range (0.0, 20.0, 1.0);
             shape_step_row.title = "Build Step";
-            shape_step_row.notify["value"].connect (() => {
-                if (updating || current_item == null) return;
-                current_item.build_step = (int) shape_step_row.value;
-                item_changed ();
-            });
+            connect_build_step_row (shape_step_row);
             shape_group.add (shape_step_row);
         }
 
@@ -500,12 +552,23 @@ namespace Belfalas.Widgets {
 
             image_step_row = new Adw.SpinRow.with_range (0.0, 20.0, 1.0);
             image_step_row.title = "Build Step";
-            image_step_row.notify["value"].connect (() => {
+            connect_build_step_row (image_step_row);
+            image_group.add (image_step_row);
+        }
+
+        private void connect_build_step_row (Adw.SpinRow row) {
+            row.notify["value"].connect (() => {
                 if (updating || current_item == null) return;
-                current_item.build_step = (int) image_step_row.value;
+                int old_val = current_item.build_step;
+                int new_val = (int) row.value;
+                if (old_val == new_val) return;
+                var target = current_item;
+                push_or_run (new LambdaCommand ("Change Build Step",
+                    () => { target.build_step = new_val; },
+                    () => { target.build_step = old_val; }
+                ));
                 item_changed ();
             });
-            image_group.add (image_step_row);
         }
 
         private void push_or_run (UndoableCommand cmd) {
@@ -520,6 +583,25 @@ namespace Belfalas.Widgets {
             arrange_group = new Adw.PreferencesGroup ();
             arrange_group.title = "Arrange";
 
+            x_row = new Adw.SpinRow.with_range (-2000.0, 4000.0, 1.0);
+            x_row.title = "X";
+            y_row = new Adw.SpinRow.with_range (-2000.0, 4000.0, 1.0);
+            y_row.title = "Y";
+            w_row = new Adw.SpinRow.with_range (40.0, 4000.0, 1.0);
+            w_row.title = "Width";
+            h_row = new Adw.SpinRow.with_range (40.0, 4000.0, 1.0);
+            h_row.title = "Height";
+
+            connect_geometry_row (x_row);
+            connect_geometry_row (y_row);
+            connect_geometry_row (w_row);
+            connect_geometry_row (h_row);
+
+            arrange_group.add (x_row);
+            arrange_group.add (y_row);
+            arrange_group.add (w_row);
+            arrange_group.add (h_row);
+
             var order_row = new Adw.ActionRow ();
             order_row.title = "Z-Order";
 
@@ -527,31 +609,84 @@ namespace Belfalas.Widgets {
             btn_box.add_css_class ("linked");
             btn_box.valign = Gtk.Align.CENTER;
 
-            var back_btn = new Gtk.Button.with_label ("Send Backward");
-            back_btn.clicked.connect (() => move_z_order (-1));
-            var fwd_btn = new Gtk.Button.with_label ("Bring Forward");
-            fwd_btn.clicked.connect (() => move_z_order (1));
+            var to_back_btn = new Gtk.Button.from_icon_name ("go-bottom-symbolic");
+            to_back_btn.tooltip_text = "Send to Back";
+            to_back_btn.clicked.connect (() => move_z_order_target (0, "Send to Back"));
 
+            var back_btn = new Gtk.Button.from_icon_name ("go-down-symbolic");
+            back_btn.tooltip_text = "Send Backward";
+            back_btn.clicked.connect (() => {
+                if (current_slide != null && current_item != null) {
+                    int idx = current_slide.items.index_of (current_item);
+                    if (idx > 0) move_z_order_target (idx - 1, "Send Backward");
+                }
+            });
+
+            var fwd_btn = new Gtk.Button.from_icon_name ("go-up-symbolic");
+            fwd_btn.tooltip_text = "Bring Forward";
+            fwd_btn.clicked.connect (() => {
+                if (current_slide != null && current_item != null) {
+                    int idx = current_slide.items.index_of (current_item);
+                    if (idx >= 0 && idx < current_slide.items.size - 1) {
+                        move_z_order_target (idx + 1, "Bring Forward");
+                    }
+                }
+            });
+
+            var to_front_btn = new Gtk.Button.from_icon_name ("go-top-symbolic");
+            to_front_btn.tooltip_text = "Bring to Front";
+            to_front_btn.clicked.connect (() => {
+                if (current_slide != null && current_slide.items.size > 0) {
+                    move_z_order_target (current_slide.items.size - 1, "Bring to Front");
+                }
+            });
+
+            btn_box.append (to_back_btn);
             btn_box.append (back_btn);
             btn_box.append (fwd_btn);
+            btn_box.append (to_front_btn);
             order_row.add_suffix (btn_box);
             arrange_group.add (order_row);
         }
 
-        private void move_z_order (int delta) {
+        private void connect_geometry_row (Adw.SpinRow row) {
+            row.notify["value"].connect (() => {
+                if (updating || current_item == null) return;
+                double ox = current_item.x;
+                double oy = current_item.y;
+                double ow = current_item.width;
+                double oh = current_item.height;
+                double nx = x_row.value;
+                double ny = y_row.value;
+                double nw = w_row.value;
+                double nh = h_row.value;
+                if (Math.fabs (ox - nx) < 0.01 && Math.fabs (oy - ny) < 0.01
+                    && Math.fabs (ow - nw) < 0.01 && Math.fabs (oh - nh) < 0.01) {
+                    return;
+                }
+                push_or_run (new MoveResizeCommand (current_item, ox, oy, ow, oh, nx, ny, nw, nh));
+                if (current_item.item_type == CanvasItemType.TEXT) {
+                    update_wcag_badge ();
+                }
+                item_changed ();
+            });
+        }
+
+        private void move_z_order_target (int target_idx, string label) {
             if (current_slide == null || current_item == null) return;
             int idx = current_slide.items.index_of (current_item);
             if (idx < 0) return;
-            int target_idx = idx + delta;
-            if (target_idx < 0 || target_idx >= current_slide.items.size) return;
+            int clamped = target_idx.clamp (0, current_slide.items.size - 1);
+            if (idx == clamped) return;
 
             var slide = current_slide;
             var item = current_item;
-            push_or_run (new LambdaCommand (delta > 0 ? "Bring Forward" : "Send Backward",
+            int orig_idx = idx;
+            push_or_run (new LambdaCommand (label,
                 () => {
                     int cur = slide.items.index_of (item);
                     if (cur >= 0) {
-                        int dst = (cur + delta).clamp (0, slide.items.size - 1);
+                        int dst = clamped.clamp (0, slide.items.size - 1);
                         slide.items.remove_at (cur);
                         slide.items.insert (dst, item);
                     }
@@ -559,12 +694,15 @@ namespace Belfalas.Widgets {
                 () => {
                     int cur = slide.items.index_of (item);
                     if (cur >= 0) {
-                        int dst = (cur - delta).clamp (0, slide.items.size - 1);
+                        int dst = orig_idx.clamp (0, slide.items.size - 1);
                         slide.items.remove_at (cur);
                         slide.items.insert (dst, item);
                     }
                 }
             ));
+            if (current_item.item_type == CanvasItemType.TEXT) {
+                update_wcag_badge ();
+            }
             item_changed ();
         }
 
@@ -676,6 +814,7 @@ namespace Belfalas.Widgets {
 
         private void update_visibility () {
             if (presentation == null) {
+                nav_box.visible = false;
                 slide_group.visible = false;
                 text_group.visible = false;
                 shape_group.visible = false;
@@ -689,12 +828,19 @@ namespace Belfalas.Widgets {
             if (presentation.engine == EngineKind.CANVAS) {
                 web_group.visible = false;
                 beamer_group.visible = false;
-                slide_group.visible = (current_slide != null && current_item == null);
-                text_group.visible = (current_item != null && current_item.item_type == CanvasItemType.TEXT);
-                shape_group.visible = (current_item != null && current_item.item_type == CanvasItemType.SHAPE);
-                image_group.visible = (current_item != null && current_item.item_type == CanvasItemType.IMAGE);
-                arrange_group.visible = (current_item != null);
+                nav_box.visible = (current_slide != null);
+                item_tab_btn.sensitive = (current_item != null);
+
+                bool show_slide = (current_slide != null) && (current_item == null || slide_tab_btn.active);
+                bool show_item = (current_item != null) && item_tab_btn.active;
+
+                slide_group.visible = show_slide;
+                text_group.visible = (show_item && current_item.item_type == CanvasItemType.TEXT);
+                shape_group.visible = (show_item && current_item.item_type == CanvasItemType.SHAPE);
+                image_group.visible = (show_item && current_item.item_type == CanvasItemType.IMAGE);
+                arrange_group.visible = show_item;
             } else if (presentation.engine == EngineKind.WEB_MARKDOWN) {
+                nav_box.visible = false;
                 slide_group.visible = false;
                 text_group.visible = false;
                 shape_group.visible = false;
@@ -703,6 +849,7 @@ namespace Belfalas.Widgets {
                 web_group.visible = true;
                 beamer_group.visible = false;
             } else {
+                nav_box.visible = false;
                 slide_group.visible = false;
                 text_group.visible = false;
                 shape_group.visible = false;
@@ -746,6 +893,11 @@ namespace Belfalas.Widgets {
                 }
 
                 if (current_item != null) {
+                    x_row.value = current_item.x;
+                    y_row.value = current_item.y;
+                    w_row.value = current_item.width;
+                    h_row.value = current_item.height;
+
                     if (current_item.item_type == CanvasItemType.TEXT) {
                         uint f_idx = 0;
                         for (uint i = 0; i < FONT_FAMILIES.length; i++) {
@@ -808,6 +960,23 @@ namespace Belfalas.Widgets {
             updating = false;
         }
 
+        private string resolve_text_backdrop_css () {
+            int text_idx = current_slide.items.index_of (current_item);
+            if (text_idx > 0) {
+                double cx = current_item.x + current_item.width / 2.0;
+                double cy = current_item.y + current_item.height / 2.0;
+                for (int i = text_idx - 1; i >= 0; i--) {
+                    var other = current_slide.items[i];
+                    if (other.item_type == CanvasItemType.SHAPE
+                        && cx >= other.x && cx <= other.x + other.width
+                        && cy >= other.y && cy <= other.y + other.height) {
+                        return other.background_color;
+                    }
+                }
+            }
+            return current_slide.background_color;
+        }
+
         private void update_wcag_badge () {
             if (current_item == null || current_slide == null) return;
             Gdk.RGBA fg;
@@ -815,14 +984,22 @@ namespace Belfalas.Widgets {
                 fg = { 1.0f, 1.0f, 1.0f, 1.0f };
             }
 
+            string backdrop_css = resolve_text_backdrop_css ();
             double ratio = 1.0;
-            var grad = Gradient.parse (current_slide.background_color);
+            var grad = Gradient.parse (backdrop_css);
             if (grad != null) {
                 ratio = Utils.min_gradient_contrast (fg, grad);
             } else {
                 Gdk.RGBA bg;
-                if (!Utils.parse_rgba (current_slide.background_color, out bg)) {
+                if (!Utils.parse_rgba (backdrop_css, out bg)) {
                     bg = { 0.2f, 0.2f, 0.2f, 1.0f };
+                }
+                if (bg.alpha < 0.999f) {
+                    Gdk.RGBA slide_bg;
+                    if (!Utils.parse_rgba (current_slide.background_color, out slide_bg)) {
+                        slide_bg = { 0.2f, 0.2f, 0.2f, 1.0f };
+                    }
+                    bg = Utils.composite_over (bg, slide_bg);
                 }
                 ratio = Utils.wcag_contrast_ratio (fg, bg);
             }

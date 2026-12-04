@@ -11,15 +11,12 @@ namespace Belfalas.Engines.Web {
         private Gtk.Stack editor_stack;
         private Gtk.ToggleButton md_tab_btn;
         private Gtk.ToggleButton css_tab_btn;
-        private Gtk.ToggleButton html_tab_btn;
-        private Gtk.ToggleButton show_template_btn;
+        private Gtk.Label slide_indicator_label;
 
         private GtkSource.Buffer md_buffer;
         private GtkSource.Buffer css_buffer;
-        private GtkSource.Buffer html_buffer;
         private GtkSource.View md_view;
         private GtkSource.View css_view;
-        private GtkSource.View html_view;
 
         private WebPreviewView preview_view;
         private SourceBufferUndoContext undo_context;
@@ -28,6 +25,10 @@ namespace Belfalas.Engines.Web {
         private uint refresh_timeout_id = 0;
         private int current_slide_idx = 0;
         private ulong dark_notify_id = 0;
+        private ulong cursor_notify_id = 0;
+        private ulong md_changed_id = 0;
+        private ulong css_changed_id = 0;
+        private ulong elrond_updated_id = 0;
 
         public signal void deck_modified ();
 
@@ -67,21 +68,17 @@ namespace Belfalas.Engines.Web {
             css_tab_btn.group = md_tab_btn;
             css_tab_btn.add_css_class ("flat");
 
-            html_tab_btn = new Gtk.ToggleButton.with_label ("Template.html");
-            html_tab_btn.group = md_tab_btn;
-            html_tab_btn.add_css_class ("flat");
-            html_tab_btn.visible = false;
-
-            show_template_btn = new Gtk.ToggleButton.with_label ("Template");
-            show_template_btn.tooltip_text = "Show/hide Template.html tab";
-            show_template_btn.add_css_class ("flat");
-            show_template_btn.hexpand = true;
-            show_template_btn.halign = Gtk.Align.END;
+            slide_indicator_label = new Gtk.Label ("Slide 1 / 1");
+            slide_indicator_label.add_css_class ("dim-label");
+            slide_indicator_label.add_css_class ("caption");
+            slide_indicator_label.add_css_class ("numeric");
+            slide_indicator_label.hexpand = true;
+            slide_indicator_label.halign = Gtk.Align.END;
+            slide_indicator_label.margin_end = 4;
 
             tab_bar.append (md_tab_btn);
             tab_bar.append (css_tab_btn);
-            tab_bar.append (html_tab_btn);
-            tab_bar.append (show_template_btn);
+            tab_bar.append (slide_indicator_label);
             left_box.append (tab_bar);
             left_box.append (new Gtk.Separator (Gtk.Orientation.HORIZONTAL));
 
@@ -92,15 +89,12 @@ namespace Belfalas.Engines.Web {
             var lang_mgr = GtkSource.LanguageManager.get_default ();
             md_buffer = create_source_buffer (lang_mgr, "markdown");
             css_buffer = create_source_buffer (lang_mgr, "css");
-            html_buffer = create_source_buffer (lang_mgr, "html");
 
             md_view = create_source_view (md_buffer);
             css_view = create_source_view (css_buffer);
-            html_view = create_source_view (html_buffer);
 
             editor_stack.add_named (wrap_scroller (md_view), "md");
             editor_stack.add_named (wrap_scroller (css_view), "css");
-            editor_stack.add_named (wrap_scroller (html_view), "html");
 
             left_box.append (editor_stack);
             paned.start_child = left_box;
@@ -122,18 +116,6 @@ namespace Belfalas.Engines.Web {
                     undo_context.buffer = css_buffer;
                 }
             });
-            html_tab_btn.toggled.connect (() => {
-                if (html_tab_btn.active) {
-                    editor_stack.visible_child_name = "html";
-                    undo_context.buffer = html_buffer;
-                }
-            });
-            show_template_btn.toggled.connect (() => {
-                html_tab_btn.visible = show_template_btn.active;
-                if (!show_template_btn.active && html_tab_btn.active) {
-                    md_tab_btn.active = true;
-                }
-            });
 
             undo_context.buffer = md_buffer;
 
@@ -144,10 +126,21 @@ namespace Belfalas.Engines.Web {
                 apply_color_scheme (style_mgr.dark);
             });
 
-            // Buffer change handlers
-            md_buffer.changed.connect (() => on_buffer_changed ());
-            css_buffer.changed.connect (() => on_buffer_changed ());
-            html_buffer.changed.connect (() => on_buffer_changed ());
+            // Buffer change & cursor position handlers
+            md_changed_id = md_buffer.changed.connect (() => {
+                update_slide_indicator ();
+                on_buffer_changed ();
+            });
+            css_changed_id = css_buffer.changed.connect (() => on_buffer_changed ());
+            cursor_notify_id = md_buffer.notify["cursor-position"].connect (() => {
+                update_slide_indicator ();
+            });
+
+            elrond_updated_id = ElrondAiService.get_default ().deck_content_updated.connect ((pres) => {
+                if (this.presentation != null && this.presentation == pres && pres.engine == EngineKind.WEB_MARKDOWN) {
+                    set_presentation (pres);
+                }
+            });
         }
 
         private static GtkSource.Buffer create_source_buffer (GtkSource.LanguageManager lang_mgr, string lang_id) {
@@ -187,7 +180,93 @@ namespace Belfalas.Engines.Web {
             if (scheme != null) {
                 md_buffer.style_scheme = scheme;
                 css_buffer.style_scheme = scheme;
-                html_buffer.style_scheme = scheme;
+            }
+        }
+
+        private void update_slide_indicator () {
+            if (slide_indicator_label == null || md_buffer == null) return;
+
+            string text = md_buffer.text;
+            var slides = MarkdownRenderer.split_slides (text);
+            int total = (slides.size > 0) ? slides.size : 1;
+
+            Gtk.TextIter iter;
+            md_buffer.get_iter_at_offset (out iter, md_buffer.cursor_position);
+            int cursor_line = iter.get_line ();
+
+            string[] lines = text.split ("\n");
+            int line_idx = 0;
+            int slide_idx = 0;
+
+            // Check for leading YAML frontmatter matching MarkdownRenderer.split_slides
+            int start = 0;
+            while (start < lines.length && lines[start].strip ().length == 0) {
+                start++;
+            }
+            if (start < lines.length && lines[start].strip () == "---") {
+                int end_idx = -1;
+                for (int i = start + 1; i < lines.length; i++) {
+                    string t = lines[i].strip ();
+                    if (t == "---" || t == "...") {
+                        end_idx = i;
+                        break;
+                    }
+                }
+                if (end_idx >= 0) {
+                    if (cursor_line <= end_idx) {
+                        slide_idx = 0;
+                        line_idx = lines.length; // done
+                    } else {
+                        // Check if frontmatter produced a title slide (total > slides-after-frontmatter)
+                        bool has_title_slide = false;
+                        for (int i = start + 1; i < end_idx; i++) {
+                            string k = lines[i].strip ().down ();
+                            if (k.has_prefix ("title:") || k.has_prefix ("subtitle:") ||
+                                k.has_prefix ("author:") || k.has_prefix ("date:")) {
+                                has_title_slide = true;
+                                break;
+                            }
+                        }
+                        if (has_title_slide) {
+                            slide_idx = 1;
+                        }
+                        line_idx = end_idx + 1;
+                        while (line_idx < lines.length && lines[line_idx].strip ().length == 0) {
+                            line_idx++;
+                        }
+                    }
+                }
+            }
+
+            bool in_fence = false;
+            string fence_marker = "";
+            for (int i = line_idx; i < lines.length && i < cursor_line; i++) {
+                string trimmed = lines[i].strip ();
+                if (!in_fence) {
+                    if (trimmed.has_prefix ("```") || trimmed.has_prefix ("~~~")) {
+                        in_fence = true;
+                        fence_marker = trimmed.substring (0, 3);
+                        continue;
+                    }
+                    if (trimmed == "---") {
+                        slide_idx++;
+                    }
+                } else {
+                    if (trimmed.has_prefix (fence_marker)) {
+                        in_fence = false;
+                        fence_marker = "";
+                    }
+                }
+            }
+
+            slide_idx = slide_idx.clamp (0, total - 1);
+            slide_indicator_label.label = "Slide %d / %d".printf (slide_idx + 1, total);
+
+            if (!loading_buffers) {
+                current_slide_idx = slide_idx;
+                if (presentation != null) {
+                    presentation.current_slide_index = slide_idx;
+                }
             }
         }
 
@@ -210,18 +289,14 @@ namespace Belfalas.Engines.Web {
                 css_buffer.text = pres.web_deck.css_stylesheet;
                 css_buffer.end_irreversible_action ();
 
-                html_buffer.begin_irreversible_action ();
-                html_buffer.text = pres.web_deck.html_template;
-                html_buffer.end_irreversible_action ();
-
                 current_slide_idx = pres.current_slide_index;
                 preview_view.load_presentation (pres, current_slide_idx);
             } else {
                 md_buffer.text = "";
                 css_buffer.text = "";
-                html_buffer.text = "";
             }
             loading_buffers = false;
+            update_slide_indicator ();
         }
 
         public IUndoContext get_undo_context () {
@@ -242,7 +317,6 @@ namespace Belfalas.Engines.Web {
 
             presentation.web_deck.markdown_source = md_buffer.text;
             presentation.web_deck.css_stylesheet = css_buffer.text;
-            presentation.web_deck.html_template = html_buffer.text;
             deck_modified ();
 
             if (refresh_timeout_id != 0) {
@@ -265,6 +339,22 @@ namespace Belfalas.Engines.Web {
             if (dark_notify_id != 0) {
                 Adw.StyleManager.get_default ().disconnect (dark_notify_id);
                 dark_notify_id = 0;
+            }
+            if (elrond_updated_id != 0) {
+                ElrondAiService.get_default ().disconnect (elrond_updated_id);
+                elrond_updated_id = 0;
+            }
+            if (cursor_notify_id != 0 && md_buffer != null) {
+                md_buffer.disconnect (cursor_notify_id);
+                cursor_notify_id = 0;
+            }
+            if (md_changed_id != 0 && md_buffer != null) {
+                md_buffer.disconnect (md_changed_id);
+                md_changed_id = 0;
+            }
+            if (css_changed_id != 0 && css_buffer != null) {
+                css_buffer.disconnect (css_changed_id);
+                css_changed_id = 0;
             }
             base.dispose ();
         }

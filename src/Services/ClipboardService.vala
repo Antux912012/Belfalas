@@ -126,6 +126,9 @@ namespace Belfalas.Services {
                 providers.add (new Gdk.ContentProvider.for_bytes ("text/plain", text_bytes));
             } else if (item.item_type == CanvasItemType.IMAGE && item.asset_id.length > 0) {
                 var entry = assets.get_by_id (item.asset_id);
+                if (entry == null) {
+                    entry = assets.get_by_filename (item.asset_id);
+                }
                 if (entry != null) {
                     if (entry.mime_type == "image/png") {
                         providers.add (new Gdk.ContentProvider.for_bytes ("image/png", entry.data));
@@ -159,11 +162,13 @@ namespace Belfalas.Services {
                     string json = ((string) raw).ndup (raw.length);
                     var item = deserialize_item (json, (ssize_t) json.length);
                     if (item != null) {
-                        item.x += PASTE_OFFSET;
-                        item.y += PASTE_OFFSET;
+                        double max_x = AspectRatio.RATIO_16_9.max_x ();
+                        double min_x = AspectRatio.RATIO_16_9.min_x ();
+                        item.x = (item.x + PASTE_OFFSET).clamp (min_x, Math.fmax (min_x, max_x - item.width));
+                        item.y = (item.y + PASTE_OFFSET).clamp (0.0, Math.fmax (0.0, 1500.0 - item.height));
 
                         if (item.item_type == CanvasItemType.IMAGE &&
-                            (item.asset_id == "" || assets.get_by_id (item.asset_id) == null) &&
+                            (item.asset_id == "" || (assets.get_by_id (item.asset_id) == null && assets.get_by_filename (item.asset_id) == null)) &&
                             formats.contain_mime_type ("image/png")) {
                             var png_bytes = yield read_mime_bytes_async (clipboard, "image/png");
                             if (png_bytes != null) {
@@ -180,33 +185,54 @@ namespace Belfalas.Services {
                 }
             }
 
-            if (formats.contain_mime_type ("image/png")) {
-                var png_bytes = yield read_mime_bytes_async (clipboard, "image/png");
-                if (png_bytes != null) {
-                    var entry = assets.add_bytes (png_bytes, "png", "image/png");
-                    if (entry != null) {
-                        var item = new CanvasItemModel (CanvasItemType.IMAGE);
-                        item.asset_id = entry.id;
-                        item.x = 120.0;
-                        item.y = 120.0;
-                        item.width = 400.0;
-                        item.height = 300.0;
+            string[,] image_mimes = {
+                { "image/png", "png" },
+                { "image/jpeg", "jpg" },
+                { "image/webp", "webp" },
+                { "image/svg+xml", "svg" }
+            };
+            for (int i = 0; i < image_mimes.length[0]; i++) {
+                string mime = image_mimes[i, 0];
+                string ext = image_mimes[i, 1];
+                if (formats.contain_mime_type (mime)) {
+                    var img_bytes = yield read_mime_bytes_async (clipboard, mime);
+                    if (img_bytes != null && add_image_bytes_to_slide (slide, assets, history, img_bytes, ext, mime)) {
+                        return true;
+                    }
+                }
+            }
 
+            if (formats.contain_mime_type ("text/uri-list")) {
+                var uri_bytes = yield read_mime_bytes_async (clipboard, "text/uri-list");
+                if (uri_bytes != null) {
+                    unowned uint8[] raw = uri_bytes.get_data ();
+                    string uri_text = ((string) raw).ndup (raw.length);
+                    foreach (string line in uri_text.split ("\n")) {
+                        string uri = line.strip ();
+                        if (uri.length == 0 || uri.has_prefix ("#")) continue;
+                        var file = GLib.File.new_for_uri (uri);
+                        string basename = file.get_basename () ?? "";
+                        string low = basename.down ();
+                        if (!low.has_suffix (".png") && !low.has_suffix (".jpg") && !low.has_suffix (".jpeg")
+                            && !low.has_suffix (".webp") && !low.has_suffix (".gif") && !low.has_suffix (".svg")) {
+                            continue;
+                        }
                         try {
-                            var tex = Gdk.Texture.from_bytes (png_bytes);
-                            int tw = tex.get_width ();
-                            int th = tex.get_height ();
-                            if (tw > 0 && th > 0) {
-                                double scale = Math.fmin (480.0 / (double) tw, 1.0);
-                                item.width = Math.fmax (40.0, (double) tw * scale);
-                                item.height = Math.fmax (40.0, (double) th * scale);
+                            uint8[] contents;
+                            yield file.load_contents_async (null, out contents, null);
+                            var img_bytes = new GLib.Bytes (contents);
+                            string ext = "png";
+                            int dot = basename.last_index_of_char ('.');
+                            if (dot >= 0 && dot + 1 < basename.length) {
+                                ext = basename.substring (dot + 1);
+                            }
+                            string mime = AssetStore.guess_mime_type (basename);
+                            if (add_image_bytes_to_slide (slide, assets, history, img_bytes, ext, mime)) {
+                                return true;
                             }
                         } catch (GLib.Error e) {
-                            // Keep default dimensions.
+                            // Try next URI if this file cannot be read.
                         }
-
-                        history.push_and_execute (new AddItemCommand (slide, item));
-                        return true;
                     }
                 }
             }
@@ -232,6 +258,46 @@ namespace Belfalas.Services {
             }
 
             return false;
+        }
+
+        private bool add_image_bytes_to_slide (
+            SlideModel slide,
+            AssetStore assets,
+            HistoryManager history,
+            GLib.Bytes img_bytes,
+            string ext,
+            string mime
+        ) {
+            var entry = assets.add_bytes (img_bytes, ext, mime);
+            if (entry == null) {
+                return false;
+            }
+
+            var item = new CanvasItemModel (CanvasItemType.IMAGE);
+            item.asset_id = entry.id;
+            item.x = 120.0;
+            item.y = 120.0;
+            item.width = 400.0;
+            item.height = 300.0;
+
+            try {
+                var tex = Gdk.Texture.from_bytes (img_bytes);
+                int tw = tex.get_width ();
+                int th = tex.get_height ();
+                if (tw > 0 && th > 0) {
+                    double scale = Math.fmin (Math.fmin (480.0 / (double) tw, 480.0 / (double) th), 1.0);
+                    item.width = Math.fmax (40.0, (double) tw * scale).clamp (40.0, 1500.0);
+                    item.height = Math.fmax (40.0, (double) th * scale).clamp (40.0, 1380.0);
+                }
+            } catch (GLib.Error e) {
+                // Keep default dimensions.
+            }
+
+            item.x = item.x.clamp (0.0, Math.fmax (0.0, 1500.0 - item.width));
+            item.y = item.y.clamp (0.0, Math.fmax (0.0, 1500.0 - item.height));
+
+            history.push_and_execute (new AddItemCommand (slide, item));
+            return true;
         }
 
         private async GLib.Bytes? read_mime_bytes_async (Gdk.Clipboard clipboard, string mime_type) {

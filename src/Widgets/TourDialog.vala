@@ -2,7 +2,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later */
 
 using Belfalas.Services;
-using Belfalas.Engines.Beamer;
 
 namespace Belfalas.Widgets {
 
@@ -11,14 +10,12 @@ namespace Belfalas.Widgets {
         private Gtk.Button prev_btn;
         private Gtk.Button next_btn;
         private Gtk.Button skip_btn;
-        private Adw.ActionRow tex_row;
-        private Adw.ActionRow office_row;
 
         public TourDialog () {
             Object (
                 title: "Welcome to Belfalas",
-                content_width: 580,
-                content_height: 480
+                content_width: 560,
+                content_height: 420
             );
         }
 
@@ -45,7 +42,6 @@ namespace Belfalas.Widgets {
             carousel.allow_scroll_wheel = true;
 
             carousel.append (build_welcome_page ());
-            carousel.append (build_requirements_page ());
             carousel.append (build_folder_page ());
             carousel.append (build_ready_page ());
 
@@ -104,48 +100,8 @@ namespace Belfalas.Widgets {
             var status = new Adw.StatusPage ();
             status.icon_name = Config.APP_ID;
             status.title = "Welcome to Belfalas";
-            status.description = "Create visual slide decks, Markdown & CSS web presentations, or LaTeX Beamer slides — and open or export .belfalas, .spice, .odp, .pptx, and Keynote (.key) files.";
+            status.description = "Create visual slide decks, Markdown & CSS web presentations, or LaTeX Beamer slides — and import Quarto (.qmd), LaTeX (.tex), PowerPoint, ODP, or Keynote decks from Imladris and the Middle-Earth Suite.";
             return status;
-        }
-
-        private Gtk.Widget build_requirements_page () {
-            var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 16);
-            box.margin_start = 24;
-            box.margin_end = 24;
-            box.margin_top = 16;
-            box.margin_bottom = 16;
-            box.valign = Gtk.Align.CENTER;
-
-            var title = new Gtk.Label ("System & Requirements Check");
-            title.add_css_class ("title-2");
-            box.append (title);
-
-            var group = new Adw.PreferencesGroup ();
-
-            var core_row = new Adw.ActionRow ();
-            core_row.title = "Core Engines (Canvas, Markdown/CSS, ODP, PPTX, Keynote)";
-            core_row.subtitle = "Built-in and ready out of the box";
-            core_row.add_suffix (make_status_pill (true, "Ready", "Optional"));
-            group.add (core_row);
-
-            tex_row = new Adw.ActionRow ();
-            tex_row.title = "LaTeX Beamer PDF Engine";
-            string? pdflatex_bin = BeamerCompiler.find_pdflatex ();
-            bool has_tex = (pdflatex_bin != null && pdflatex_bin.length > 0);
-            tex_row.subtitle = has_tex
-                ? "Built-in Beamer PDF engine + system pdflatex ready"
-                : "Built-in native Beamer-to-PDF engine ready (no external TeX required)";
-            tex_row.add_suffix (make_status_pill (true, "Ready", "Ready"));
-            group.add (tex_row);
-
-            office_row = new Adw.ActionRow ();
-            office_row.title = "Office Interop (.odp, .pptx, .ppt, .key)";
-            office_row.subtitle = "Native built-in import and export ready without external tools";
-            office_row.add_suffix (make_status_pill (true, "Ready", "Ready"));
-            group.add (office_row);
-
-            box.append (group);
-            return box;
         }
 
         private Gtk.Widget build_folder_page () {
@@ -233,20 +189,6 @@ namespace Belfalas.Widgets {
             kbd.valign = Gtk.Align.CENTER;
             row.add_suffix (kbd);
             group.add (row);
-        }
-
-        private Gtk.Widget make_status_pill (bool ok, string ok_text, string fallback_text) {
-            var pill = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
-            pill.valign = Gtk.Align.CENTER;
-            pill.add_css_class ("belfalas-status-pill");
-            pill.add_css_class (ok ? "success" : "dim-label");
-
-            var img = new Gtk.Image.from_icon_name (ok ? "emblem-ok-symbolic" : "dialog-information-symbolic");
-            var lbl = new Gtk.Label (ok ? ok_text : fallback_text);
-
-            pill.append (img);
-            pill.append (lbl);
-            return pill;
         }
     }
 }

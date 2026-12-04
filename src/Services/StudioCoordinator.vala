@@ -200,7 +200,11 @@ namespace Belfalas.Services {
             });
 
             win.present_requested.connect ((pres) => {
-                start_presentation (pres);
+                start_presentation (pres, false);
+            });
+
+            win.present_from_beginning_requested.connect ((pres) => {
+                start_presentation (pres, true);
             });
         }
 
@@ -299,27 +303,92 @@ namespace Belfalas.Services {
                 dialog.initial_folder = GLib.File.new_for_uri (wf);
             }
 
-            dialog.title = "Export Presentation (PDF, ODP, PPTX, PPT, Keynote, HTML, TeX)";
+            dialog.title = "Export Presentation";
             dialog.initial_name = (pres.engine == EngineKind.WEB_MARKDOWN) ? (stem + ".html") : (stem + ".pdf");
 
-            var f_all = new Gtk.FileFilter ();
-            f_all.name = "All Export Formats (*.pdf, *.odp, *.pptx, *.ppt, *.key, *.html, *.tex)";
-            f_all.add_pattern ("*.pdf");
-            f_all.add_pattern ("*.odp");
-            f_all.add_pattern ("*.pptx");
-            f_all.add_pattern ("*.ppt");
-            f_all.add_pattern ("*.key");
-            f_all.add_pattern ("*.html");
-            f_all.add_pattern ("*.tex");
+            var f_pdf = new Gtk.FileFilter ();
+            f_pdf.name = "PDF Document (*.pdf)";
+            f_pdf.add_pattern ("*.pdf");
+
+            var f_html = new Gtk.FileFilter ();
+            f_html.name = "HTML5 Presentation (*.html)";
+            f_html.add_pattern ("*.html");
+            f_html.add_pattern ("*.htm");
+
+            var f_tex = new Gtk.FileFilter ();
+            f_tex.name = "LaTeX Beamer Source (*.tex)";
+            f_tex.add_pattern ("*.tex");
+
+            var f_png = new Gtk.FileFilter ();
+            f_png.name = "PNG Slide Images (*.png)";
+            f_png.add_pattern ("*.png");
+
+            var f_odp = new Gtk.FileFilter ();
+            f_odp.name = "OpenDocument Presentation (*.odp)";
+            f_odp.add_pattern ("*.odp");
+
+            var f_pptx = new Gtk.FileFilter ();
+            f_pptx.name = "PowerPoint Presentation (*.pptx)";
+            f_pptx.add_pattern ("*.pptx");
+
+            var f_ppt = new Gtk.FileFilter ();
+            f_ppt.name = "PowerPoint 97-2003 (*.ppt)";
+            f_ppt.add_pattern ("*.ppt");
+
+            var f_key = new Gtk.FileFilter ();
+            f_key.name = "Apple Keynote (*.key)";
+            f_key.add_pattern ("*.key");
+
             var filters = new GLib.ListStore (typeof (Gtk.FileFilter));
-            filters.append (f_all);
+            if (pres.engine == EngineKind.WEB_MARKDOWN) {
+                filters.append (f_html);
+                filters.append (f_pdf);
+                dialog.default_filter = f_html;
+            } else if (pres.engine == EngineKind.LATEX_BEAMER) {
+                filters.append (f_pdf);
+                filters.append (f_tex);
+                dialog.default_filter = f_pdf;
+            } else {
+                filters.append (f_pdf);
+                filters.append (f_png);
+                dialog.default_filter = f_pdf;
+            }
+            filters.append (f_odp);
+            filters.append (f_pptx);
+            filters.append (f_ppt);
+            filters.append (f_key);
             dialog.filters = filters;
 
             dialog.save.begin (win, null, (obj, res) => {
                 try {
                     var file = dialog.save.end (res);
                     if (file == null) return;
-                    string lower = (file.get_basename () ?? "").down ();
+                    string base_name = file.get_basename () ?? "presentation";
+                    string lower = base_name.down ();
+                    var active = dialog.default_filter;
+
+                    // Enforce extension from active_filter when user omitted a known suffix
+                    bool has_known_ext = lower.has_suffix (".pdf") || lower.has_suffix (".odp") ||
+                        lower.has_suffix (".pptx") || lower.has_suffix (".ppt") ||
+                        lower.has_suffix (".key") || lower.has_suffix (".html") ||
+                        lower.has_suffix (".htm") || lower.has_suffix (".tex") ||
+                        lower.has_suffix (".png");
+                    if (!has_known_ext && active != null) {
+                        string ext = ".pdf";
+                        if (active == f_html) ext = ".html";
+                        else if (active == f_tex) ext = ".tex";
+                        else if (active == f_png) ext = ".png";
+                        else if (active == f_odp) ext = ".odp";
+                        else if (active == f_pptx) ext = ".pptx";
+                        else if (active == f_ppt) ext = ".ppt";
+                        else if (active == f_key) ext = ".key";
+                        var parent = file.get_parent ();
+                        if (parent != null) {
+                            file = parent.get_child (base_name + ext);
+                            lower = (file.get_basename () ?? "").down ();
+                        }
+                    }
+
                     if (lower.has_suffix (".odp")) {
                         OfficeInteropService.export_odp (pres, file);
                         win.show_toast ("Exported OpenDocument (.odp)");
@@ -332,11 +401,32 @@ namespace Belfalas.Services {
                     } else if (lower.has_suffix (".key")) {
                         OfficeInteropService.export_keynote (pres, file);
                         win.show_toast ("Exported Keynote (.key)");
-                    } else if (pres.engine == EngineKind.CANVAS) {
-                        ExportService.export_canvas_pdf (pres, file);
-                        win.show_toast ("Exported PDF");
-                    } else if (pres.engine == EngineKind.WEB_MARKDOWN) {
-                        if (lower.has_suffix (".pdf")) {
+                    } else if (lower.has_suffix (".png")) {
+                        if (pres.engine != EngineKind.CANVAS) {
+                            win.show_toast ("PNG slide export is only supported for Visual Canvas decks");
+                            return;
+                        }
+                        export_canvas_pngs (pres, file);
+                        win.show_toast ("Exported %d PNG slide(s)".printf (pres.slides.size));
+                    } else if (lower.has_suffix (".html") || lower.has_suffix (".htm")) {
+                        if (pres.engine != EngineKind.WEB_MARKDOWN) {
+                            win.show_toast ("HTML5 export is only supported for Markdown & CSS decks");
+                            return;
+                        }
+                        ExportService.export_web_html (pres, file);
+                        win.show_toast ("Exported HTML5 presentation");
+                    } else if (lower.has_suffix (".tex")) {
+                        if (pres.engine != EngineKind.LATEX_BEAMER) {
+                            win.show_toast ("LaTeX (.tex) export is only supported for LaTeX Beamer decks");
+                            return;
+                        }
+                        ExportService.export_beamer_tex (pres, file);
+                        win.show_toast ("Exported LaTeX source");
+                    } else if (lower.has_suffix (".pdf")) {
+                        if (pres.engine == EngineKind.CANVAS) {
+                            ExportService.export_canvas_pdf (pres, file);
+                            win.show_toast ("Exported PDF");
+                        } else if (pres.engine == EngineKind.WEB_MARKDOWN) {
                             ExportService.export_web_pdf.begin (pres, file, win, (o, r) => {
                                 try {
                                     ExportService.export_web_pdf.end (r);
@@ -346,17 +436,11 @@ namespace Belfalas.Services {
                                 }
                             });
                         } else {
-                            ExportService.export_web_html (pres, file);
-                            win.show_toast ("Exported HTML5 presentation");
-                        }
-                    } else {
-                        if (lower.has_suffix (".tex")) {
-                            ExportService.export_beamer_tex (pres, file);
-                            win.show_toast ("Exported LaTeX source");
-                        } else {
                             ExportService.export_beamer_pdf (pres, file);
                             win.show_toast ("Exported PDF");
                         }
+                    } else {
+                        win.show_toast ("Unsupported export format");
                     }
                 } catch (GLib.Error e) {
                     win.show_toast ("Export failed: " + e.message);
@@ -364,22 +448,44 @@ namespace Belfalas.Services {
             });
         }
 
-        private void start_presentation (Presentation pres) {
+        private static void export_canvas_pngs (Presentation pres, GLib.File dest) throws GLib.Error {
+            string? path = dest.get_path ();
+            if (path == null) {
+                throw new GLib.IOError.INVALID_ARGUMENT ("Destination must be a local file path");
+            }
+            int h = 1080;
+            int w = (int) Math.round ((double) h * pres.aspect_ratio.to_double ());
+            if (pres.slides.size <= 1) {
+                var slide = (pres.slides.size == 1) ? pres.slides[0] : new SlideModel ();
+                var tex = CanvasRenderer.render_to_texture (slide, pres.assets, w, h, int.MAX, pres.aspect_ratio);
+                tex.save_to_png (path);
+                return;
+            }
+            string dir = Path.get_dirname (path);
+            string base_name = Path.get_basename (path);
+            int dot = base_name.last_index_of_char ('.');
+            string stem = (dot > 0) ? base_name.substring (0, dot) : base_name;
+            for (int i = 0; i < pres.slides.size; i++) {
+                var tex = CanvasRenderer.render_to_texture (pres.slides[i], pres.assets, w, h, int.MAX, pres.aspect_ratio);
+                string out_path = Path.build_filename (dir, "%s-%02d.png".printf (stem, i + 1));
+                tex.save_to_png (out_path);
+            }
+        }
+
+        private bool presenting_active = false;
+
+        private void start_presentation (Presentation pres, bool from_beginning = false) {
+            if (presenting_active) return;
             var app = win.application as Gtk.Application;
             if (app == null) return;
+            presenting_active = true;
 
             var display = Gdk.Display.get_default ();
-            Gdk.Monitor? external_mon = null;
-            Gdk.Monitor? target_mon = null;
-            if (display != null) {
-                var monitors = display.get_monitors ();
-                if (monitors.get_n_items () > 1) {
-                    external_mon = monitors.get_item (1) as Gdk.Monitor;
-                    target_mon = external_mon;
-                } else if (monitors.get_n_items () > 0) {
-                    target_mon = monitors.get_item (0) as Gdk.Monitor;
-                }
-            }
+            GLib.ListModel? monitors = (display != null) ? display.get_monitors () : null;
+            int n_monitors = (monitors != null) ? (int) monitors.get_n_items () : 0;
+            int aud_mon_idx = (n_monitors > 1) ? 1 : 0;
+            Gdk.Monitor? external_mon = (n_monitors > 1 && monitors != null) ? (monitors.get_item (1) as Gdk.Monitor) : null;
+            Gdk.Monitor? target_mon = (n_monitors > 0 && monitors != null) ? (monitors.get_item (aud_mon_idx) as Gdk.Monitor) : null;
 
             int aud_w = 1920;
             int aud_h = 1080;
@@ -394,31 +500,34 @@ namespace Belfalas.Services {
             }
 
             var audience = new AudienceWindow (app, external_mon);
-            PresenterWindow? presenter = (external_mon != null) ? new PresenterWindow (app) : null;
+            var presenter = new PresenterWindow (app);
+            presenter.set_can_swap_displays (n_monitors > 1);
 
-            uint inhibit_cookie = app.inhibit (
-                win,
-                Gtk.ApplicationInhibitFlags.IDLE | Gtk.ApplicationInhibitFlags.SUSPEND,
-                "Presenting slideshow"
-            );
-
-            int slide_idx = pres.current_slide_index.clamp (0, int.max (0, pres.slides.size - 1));
+            int slide_idx = 0;
             int step_idx = 0;
 
             WebPreviewView? aud_web = null;
             BeamerPreviewView? aud_beamer = null;
             Gee.ArrayList<string>? web_slides = null;
 
-            if (pres.engine == EngineKind.WEB_MARKDOWN && pres.web_deck != null) {
+            if (pres.engine == EngineKind.CANVAS) {
+                slide_idx = from_beginning
+                    ? 0
+                    : pres.current_slide_index.clamp (0, int.max (0, pres.slides.size - 1));
+            } else if (pres.engine == EngineKind.WEB_MARKDOWN && pres.web_deck != null) {
                 web_slides = MarkdownRenderer.split_slides (pres.web_deck.markdown_source);
-                slide_idx = slide_idx.clamp (0, int.max (0, web_slides.size - 1));
+                slide_idx = from_beginning
+                    ? 0
+                    : pres.current_slide_index.clamp (0, int.max (0, web_slides.size - 1));
                 aud_web = new WebPreviewView ();
                 aud_web.load_presentation (pres, slide_idx);
                 audience.set_slide_widget (aud_web, SlideTransition.NONE);
             } else if (pres.engine == EngineKind.LATEX_BEAMER && pres.beamer_deck != null) {
                 aud_beamer = new BeamerPreviewView ();
                 aud_beamer.load_pdf_bytes (pres.beamer_deck.cached_pdf_bytes);
-                slide_idx = slide_idx.clamp (0, int.max (0, aud_beamer.page_count - 1));
+                slide_idx = from_beginning
+                    ? 0
+                    : pres.current_slide_index.clamp (0, int.max (0, aud_beamer.page_count - 1));
             }
 
             void render_current () {
@@ -451,9 +560,11 @@ namespace Belfalas.Services {
                     }
                 } else if (pres.engine == EngineKind.WEB_MARKDOWN && aud_web != null && web_slides != null) {
                     aud_web.show_slide (slide_idx);
-                    if (presenter != null) {
-                        presenter.set_slide_info (slide_idx, web_slides.size, "");
-                    }
+                    string note = (slide_idx >= 0 && slide_idx < web_slides.size)
+                        ? MarkdownRenderer.render_slide (web_slides[slide_idx], pres.assets).notes
+                        : "";
+                    presenter.set_previews (new Gtk.WidgetPaintable (aud_web), null);
+                    presenter.set_slide_info (slide_idx, web_slides.size, note);
                 } else if (pres.engine == EngineKind.LATEX_BEAMER && aud_beamer != null && aud_beamer.page_count > 0) {
                     var tex = aud_beamer.render_page_texture (slide_idx, aud_w, aud_h, aud_scale);
                     if (tex != null) audience.set_slide_paintable (tex, SlideTransition.CROSSFADE);
@@ -551,11 +662,16 @@ namespace Belfalas.Services {
             ulong pres_laser_id = 0;
             ulong pres_exit_id = 0;
             ulong pres_close_id = 0;
+            ulong pres_swap_id = 0;
 
             void stop_all () {
                 if (closed) return;
                 closed = true;
-                if (inhibit_cookie != 0) app.uninhibit (inhibit_cookie);
+                presenting_active = false;
+
+                if (win.get_visible () && win.get_surface () != null) {
+                    win.select_slide (slide_idx);
+                }
 
                 if (aud_next_id != 0) audience.disconnect (aud_next_id);
                 if (aud_prev_id != 0) audience.disconnect (aud_prev_id);
@@ -566,17 +682,16 @@ namespace Belfalas.Services {
                 if (aud_laser_id != 0) audience.disconnect (aud_laser_id);
                 if (aud_blank_id != 0) audience.disconnect (aud_blank_id);
 
-                if (presenter != null) {
-                    if (pres_next_id != 0) presenter.disconnect (pres_next_id);
-                    if (pres_prev_id != 0) presenter.disconnect (pres_prev_id);
-                    if (pres_jump_id != 0) presenter.disconnect (pres_jump_id);
-                    if (pres_black_id != 0) presenter.disconnect (pres_black_id);
-                    if (pres_white_id != 0) presenter.disconnect (pres_white_id);
-                    if (pres_laser_id != 0) presenter.disconnect (pres_laser_id);
-                    if (pres_exit_id != 0) presenter.disconnect (pres_exit_id);
-                    if (pres_close_id != 0) presenter.disconnect (pres_close_id);
-                    presenter.close ();
-                }
+                if (pres_next_id != 0) presenter.disconnect (pres_next_id);
+                if (pres_prev_id != 0) presenter.disconnect (pres_prev_id);
+                if (pres_jump_id != 0) presenter.disconnect (pres_jump_id);
+                if (pres_black_id != 0) presenter.disconnect (pres_black_id);
+                if (pres_white_id != 0) presenter.disconnect (pres_white_id);
+                if (pres_laser_id != 0) presenter.disconnect (pres_laser_id);
+                if (pres_exit_id != 0) presenter.disconnect (pres_exit_id);
+                if (pres_close_id != 0) presenter.disconnect (pres_close_id);
+                if (pres_swap_id != 0) presenter.disconnect (pres_swap_id);
+                presenter.close ();
 
                 audience.close ();
                 aud_web = null;
@@ -590,26 +705,36 @@ namespace Belfalas.Services {
             aud_exit_id = audience.exit_requested.connect (() => stop_all ());
             aud_close_id = audience.close_request.connect (() => { stop_all (); return false; });
 
-            if (presenter != null) {
-                pres_next_id = presenter.next_requested.connect (() => go_next ());
-                pres_prev_id = presenter.prev_requested.connect (() => go_prev ());
-                pres_jump_id = presenter.jump_to_slide_requested.connect ((idx) => {
-                    slide_idx = idx;
-                    step_idx = 0;
-                    render_current ();
-                });
-                pres_black_id = presenter.blackout_toggled.connect (() => audience.toggle_blank_mode (ScreenBlankMode.BLACKOUT));
-                pres_white_id = presenter.whiteout_toggled.connect (() => audience.toggle_blank_mode (ScreenBlankMode.WHITEOUT));
-                pres_laser_id = presenter.laser_moved.connect ((nx, ny, vis) => audience.set_laser_position (nx, ny, vis));
-                aud_laser_id = audience.laser_toggled.connect ((act) => presenter.sync_laser_toggle (act));
-                aud_blank_id = audience.blank_mode_changed.connect ((mode) => presenter.sync_blank_mode (mode));
-                pres_exit_id = presenter.exit_requested.connect (() => stop_all ());
-                pres_close_id = presenter.close_request.connect (() => { stop_all (); return false; });
-                presenter.present ();
-            }
+            pres_next_id = presenter.next_requested.connect (() => go_next ());
+            pres_prev_id = presenter.prev_requested.connect (() => go_prev ());
+            pres_jump_id = presenter.jump_to_slide_requested.connect ((idx) => {
+                int max_idx = 0;
+                if (pres.engine == EngineKind.CANVAS) max_idx = int.max (0, pres.slides.size - 1);
+                else if (pres.engine == EngineKind.WEB_MARKDOWN && web_slides != null) max_idx = int.max (0, web_slides.size - 1);
+                else if (pres.engine == EngineKind.LATEX_BEAMER && aud_beamer != null) max_idx = int.max (0, aud_beamer.page_count - 1);
+                slide_idx = idx.clamp (0, max_idx);
+                step_idx = 0;
+                render_current ();
+            });
+            pres_black_id = presenter.blackout_toggled.connect (() => audience.toggle_blank_mode (ScreenBlankMode.BLACKOUT));
+            pres_white_id = presenter.whiteout_toggled.connect (() => audience.toggle_blank_mode (ScreenBlankMode.WHITEOUT));
+            pres_laser_id = presenter.laser_moved.connect ((nx, ny, vis) => audience.set_laser_position (nx, ny, vis));
+            aud_laser_id = audience.laser_toggled.connect ((act) => presenter.sync_laser_toggle (act));
+            aud_blank_id = audience.blank_mode_changed.connect ((mode) => presenter.sync_blank_mode (mode));
+            pres_exit_id = presenter.exit_requested.connect (() => stop_all ());
+            pres_close_id = presenter.close_request.connect (() => { stop_all (); return false; });
+            pres_swap_id = presenter.swap_displays_requested.connect (() => {
+                if (monitors == null || n_monitors < 2) return;
+                aud_mon_idx = (aud_mon_idx + 1) % n_monitors;
+                var next_mon = monitors.get_item (aud_mon_idx) as Gdk.Monitor;
+                if (next_mon != null) {
+                    audience.fullscreen_on_monitor (next_mon);
+                }
+            });
 
             render_current ();
             audience.present ();
+            presenter.present ();
         }
     }
 }

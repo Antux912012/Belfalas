@@ -137,24 +137,24 @@ namespace Belfalas.Services {
             }
 
             var obj = root.get_object ();
-            string schema_ver = obj.has_member ("schema_version") ? obj.get_string_member ("schema_version") : "1.0";
+            string schema_ver = json_str (obj, "schema_version", "1.0");
             if (!is_compatible_version (schema_ver)) {
                 throw new StorageError.UNSUPPORTED_VERSION ("Unsupported presentation schema version: %s", schema_ver);
             }
 
             var engine = EngineKind.from_string_id (
-                obj.has_member ("engine") ? obj.get_string_member ("engine") : "canvas"
+                json_str (obj, "engine", "canvas")
             );
             var pres = new Presentation (engine);
             pres.schema_version = schema_ver;
             pres.aspect_ratio = AspectRatio.from_string_id (
-                obj.has_member ("aspect_ratio") ? obj.get_string_member ("aspect_ratio") : "16:9"
+                json_str (obj, "aspect_ratio", "16:9")
             );
-            pres.theme_id = obj.has_member ("theme_id") ? obj.get_string_member ("theme_id") : "obsidian-studio";
-            pres.title = obj.has_member ("title") ? obj.get_string_member ("title") : "Untitled Presentation";
-            pres.author = obj.has_member ("author") ? obj.get_string_member ("author") : "";
-            pres.current_slide_index = obj.has_member ("current_slide_index") ? (int) obj.get_int_member ("current_slide_index") : 0;
-            pres.preview_slide_index = obj.has_member ("preview_slide_index") ? (int) obj.get_int_member ("preview_slide_index") : 0;
+            pres.theme_id = json_str (obj, "theme_id", "obsidian-studio");
+            pres.title = json_str (obj, "title", "Untitled Presentation");
+            pres.author = json_str (obj, "author", "");
+            pres.current_slide_index = json_int (obj, "current_slide_index", 0);
+            pres.preview_slide_index = json_int (obj, "preview_slide_index", 0);
             pres.save_file = file;
             pres.suggested_filename = file.get_basename () ?? "presentation.belfalas";
             pres.dirty = false;
@@ -165,12 +165,14 @@ namespace Belfalas.Services {
 
             // Load assets metadata
             var asset_meta = new Gee.HashMap<string, Json.Object> ();
-            if (obj.has_member ("assets") && obj.get_member ("assets").get_node_type () == Json.NodeType.ARRAY) {
+            if (obj.has_member ("assets") && !obj.get_null_member ("assets") &&
+                obj.get_member ("assets").get_node_type () == Json.NodeType.ARRAY) {
                 foreach (var node in obj.get_array_member ("assets").get_elements ()) {
                     if (node.get_node_type () != Json.NodeType.OBJECT) continue;
                     var aobj = node.get_object ();
-                    if (aobj.has_member ("filename")) {
-                        asset_meta[aobj.get_string_member ("filename")] = aobj;
+                    string? fname = json_str_nullable (aobj, "filename");
+                    if (fname != null && fname.length > 0) {
+                        asset_meta[fname] = aobj;
                     }
                 }
             }
@@ -184,15 +186,16 @@ namespace Belfalas.Services {
                     string mime = AssetStore.guess_mime_type (fname);
                     if (asset_meta.has_key (fname)) {
                         var m = asset_meta[fname];
-                        if (m.has_member ("id")) id = m.get_string_member ("id");
-                        if (m.has_member ("mime_type")) mime = m.get_string_member ("mime_type");
+                        id = json_str (m, "id", id);
+                        mime = json_str (m, "mime_type", mime);
                     }
                     pres.assets.add_with_id (id, fname, mime, kv.value);
                 }
             }
 
             // Load slides
-            if (obj.has_member ("slides") && obj.get_member ("slides").get_node_type () == Json.NodeType.ARRAY) {
+            if (obj.has_member ("slides") && !obj.get_null_member ("slides") &&
+                obj.get_member ("slides").get_node_type () == Json.NodeType.ARRAY) {
                 foreach (var snode in obj.get_array_member ("slides").get_elements ()) {
                     if (snode.get_node_type () != Json.NodeType.OBJECT) continue;
                     pres.slides.add (parse_slide (snode.get_object ()));
@@ -202,13 +205,18 @@ namespace Belfalas.Services {
             // Load Web deck
             if (engine == EngineKind.WEB_MARKDOWN) {
                 var web = pres.web_deck ?? new WebDeckModel ();
-                if (obj.has_member ("web") && obj.get_member ("web").get_node_type () == Json.NodeType.OBJECT) {
+                if (obj.has_member ("web") && !obj.get_null_member ("web") &&
+                    obj.get_member ("web").get_node_type () == Json.NodeType.OBJECT) {
                     var wobj = obj.get_object_member ("web");
-                    if (wobj.has_member ("theme_id")) web.theme_id = wobj.get_string_member ("theme_id");
-                    if (wobj.has_member ("theme_overrides") && wobj.get_member ("theme_overrides").get_node_type () == Json.NodeType.OBJECT) {
+                    web.theme_id = json_str (wobj, "theme_id", web.theme_id);
+                    if (wobj.has_member ("theme_overrides") && !wobj.get_null_member ("theme_overrides") &&
+                        wobj.get_member ("theme_overrides").get_node_type () == Json.NodeType.OBJECT) {
                         var ov = wobj.get_object_member ("theme_overrides");
                         foreach (string k in ov.get_members ()) {
-                            web.theme_overrides[k] = ov.get_string_member (k);
+                            string? val = json_str_nullable (ov, k);
+                            if (val != null) {
+                                web.theme_overrides[k] = val;
+                            }
                         }
                     }
                 }
@@ -222,18 +230,21 @@ namespace Belfalas.Services {
             if (engine == EngineKind.LATEX_BEAMER) {
                 var beamer = pres.beamer_deck ?? new BeamerDeckModel ();
                 beamer.trusted_for_autocompile = false; // Untrusted until user clicks Compile
-                if (obj.has_member ("beamer") && obj.get_member ("beamer").get_node_type () == Json.NodeType.OBJECT) {
+                if (obj.has_member ("beamer") && !obj.get_null_member ("beamer") &&
+                    obj.get_member ("beamer").get_node_type () == Json.NodeType.OBJECT) {
                     var bobj = obj.get_object_member ("beamer");
-                    if (bobj.has_member ("theme_id")) beamer.theme_id = bobj.get_string_member ("theme_id");
-                    if (bobj.has_member ("beamer_theme")) beamer.beamer_theme = bobj.get_string_member ("beamer_theme");
-                    if (bobj.has_member ("color_theme")) beamer.color_theme = bobj.get_string_member ("color_theme");
-                    if (bobj.has_member ("font_size_pt")) beamer.font_size_pt = (int) bobj.get_int_member ("font_size_pt");
-                    if (bobj.has_member ("per_page_notes") && bobj.get_member ("per_page_notes").get_node_type () == Json.NodeType.OBJECT) {
+                    beamer.theme_id = json_str (bobj, "theme_id", beamer.theme_id);
+                    beamer.beamer_theme = json_str (bobj, "beamer_theme", beamer.beamer_theme);
+                    beamer.color_theme = json_str (bobj, "color_theme", beamer.color_theme);
+                    beamer.font_size_pt = json_int (bobj, "font_size_pt", beamer.font_size_pt);
+                    if (bobj.has_member ("per_page_notes") && !bobj.get_null_member ("per_page_notes") &&
+                        bobj.get_member ("per_page_notes").get_node_type () == Json.NodeType.OBJECT) {
                         var notes_obj = bobj.get_object_member ("per_page_notes");
                         foreach (string k in notes_obj.get_members ()) {
-                            int page_idx;
-                            if (int.try_parse (k, out page_idx)) {
-                                beamer.per_page_notes[page_idx] = notes_obj.get_string_member (k);
+                            int page_idx = 0;
+                            string? note_val = json_str_nullable (notes_obj, k);
+                            if (note_val != null && int.try_parse (k, out page_idx)) {
+                                beamer.per_page_notes[page_idx] = note_val;
                             }
                         }
                     }
@@ -257,27 +268,55 @@ namespace Belfalas.Services {
         private static string bytes_to_utf8 (GLib.Bytes b) {
             unowned uint8[] data = b.get_data ();
             if (data.length == 0) return "";
-            var sb = new StringBuilder ();
-            sb.append_len ((string) data, data.length);
+            unowned string raw = (string) data;
+            if (!raw.validate ((ssize_t) data.length)) {
+                return raw.make_valid ((ssize_t) data.length);
+            }
+            var sb = new StringBuilder.sized (data.length);
+            sb.append_len (raw, (ssize_t) data.length);
             return sb.str;
+        }
+
+        private static string? json_str_nullable (Json.Object obj, string member) {
+            if (!obj.has_member (member) || obj.get_null_member (member)) return null;
+            var node = obj.get_member (member);
+            if (node == null || node.get_node_type () != Json.NodeType.VALUE) return null;
+            return node.get_string ();
+        }
+
+        private static string json_str (Json.Object obj, string member, string fallback) {
+            return json_str_nullable (obj, member) ?? fallback;
+        }
+
+        private static int json_int (Json.Object obj, string member, int fallback) {
+            if (!obj.has_member (member) || obj.get_null_member (member)) return fallback;
+            var node = obj.get_member (member);
+            if (node == null || node.get_node_type () != Json.NodeType.VALUE) return fallback;
+            return (int) node.get_int ();
+        }
+
+        private static double json_double (Json.Object obj, string member, double fallback) {
+            if (!obj.has_member (member) || obj.get_null_member (member)) return fallback;
+            var node = obj.get_member (member);
+            if (node == null || node.get_node_type () != Json.NodeType.VALUE) return fallback;
+            return node.get_double ();
         }
 
         private static SlideModel parse_slide (Json.Object sobj) {
             var slide = new SlideModel ();
-            if (sobj.has_member ("id")) slide.id = sobj.get_string_member ("id");
-            if (sobj.has_member ("background_color")) slide.background_color = sobj.get_string_member ("background_color");
-            if (sobj.has_member ("background_pattern") && !sobj.get_null_member ("background_pattern")) {
-                string pat = sobj.get_string_member ("background_pattern");
-                if (Utils.is_valid_pattern_name (pat)) {
-                    slide.background_pattern = pat;
-                }
+            slide.id = json_str (sobj, "id", slide.id);
+            slide.background_color = json_str (sobj, "background_color", slide.background_color);
+            string? pat = json_str_nullable (sobj, "background_pattern");
+            if (pat != null && Utils.is_valid_pattern_name (pat)) {
+                slide.background_pattern = pat;
             }
-            if (sobj.has_member ("transition")) {
-                slide.transition = SlideTransition.from_string_id (sobj.get_string_member ("transition"));
-            }
-            if (sobj.has_member ("notes")) slide.notes = sobj.get_string_member ("notes");
+            slide.transition = SlideTransition.from_string_id (
+                json_str (sobj, "transition", "none")
+            );
+            slide.notes = json_str (sobj, "notes", "");
 
-            if (sobj.has_member ("items") && sobj.get_member ("items").get_node_type () == Json.NodeType.ARRAY) {
+            if (sobj.has_member ("items") && !sobj.get_null_member ("items") &&
+                sobj.get_member ("items").get_node_type () == Json.NodeType.ARRAY) {
                 foreach (var inode in sobj.get_array_member ("items").get_elements ()) {
                     if (inode.get_node_type () != Json.NodeType.OBJECT) continue;
                     slide.items.add (parse_item (inode.get_object ()));
@@ -288,29 +327,29 @@ namespace Belfalas.Services {
 
         private static CanvasItemModel parse_item (Json.Object iobj) {
             var type = CanvasItemType.from_string_id (
-                iobj.has_member ("type") ? iobj.get_string_member ("type") : "text"
+                json_str (iobj, "type", "text")
             );
             var item = new CanvasItemModel (type);
-            if (iobj.has_member ("id")) item.id = iobj.get_string_member ("id");
-            if (iobj.has_member ("build_step")) item.build_step = ((int) iobj.get_int_member ("build_step")).clamp (0, 20);
-            if (iobj.has_member ("x")) item.x = iobj.get_double_member ("x");
-            if (iobj.has_member ("y")) item.y = iobj.get_double_member ("y");
-            if (iobj.has_member ("width")) item.width = Math.fmax (40.0, iobj.get_double_member ("width"));
-            if (iobj.has_member ("height")) item.height = Math.fmax (40.0, iobj.get_double_member ("height"));
+            item.id = json_str (iobj, "id", item.id);
+            item.build_step = json_int (iobj, "build_step", 0).clamp (0, 20);
+            item.x = json_double (iobj, "x", item.x);
+            item.y = json_double (iobj, "y", item.y);
+            item.width = Math.fmax (40.0, json_double (iobj, "width", item.width));
+            item.height = Math.fmax (40.0, json_double (iobj, "height", item.height));
 
-            if (iobj.has_member ("text")) item.text = iobj.get_string_member ("text");
-            if (iobj.has_member ("font_family")) item.font_family = iobj.get_string_member ("font_family");
-            if (iobj.has_member ("font_size")) item.font_size = ((int) iobj.get_int_member ("font_size")).clamp (4, 500);
-            if (iobj.has_member ("font_style")) item.font_style = iobj.get_string_member ("font_style");
-            if (iobj.has_member ("color")) item.color = iobj.get_string_member ("color");
-            if (iobj.has_member ("justification")) item.justification = ((int) iobj.get_int_member ("justification")).clamp (0, 3);
-            if (iobj.has_member ("vertical_align")) item.vertical_align = ((int) iobj.get_int_member ("vertical_align")).clamp (0, 2);
+            item.text = json_str (iobj, "text", item.text);
+            item.font_family = json_str (iobj, "font_family", item.font_family);
+            item.font_size = json_int (iobj, "font_size", item.font_size).clamp (4, 500);
+            item.font_style = json_str (iobj, "font_style", item.font_style);
+            item.color = json_str (iobj, "color", item.color);
+            item.justification = json_int (iobj, "justification", item.justification).clamp (0, 3);
+            item.vertical_align = json_int (iobj, "vertical_align", item.vertical_align).clamp (0, 2);
 
-            if (iobj.has_member ("background_color")) item.background_color = iobj.get_string_member ("background_color");
-            if (iobj.has_member ("border_radius")) item.border_radius = ((int) iobj.get_int_member ("border_radius")).clamp (0, 50);
+            item.background_color = json_str (iobj, "background_color", item.background_color);
+            item.border_radius = json_int (iobj, "border_radius", item.border_radius).clamp (0, 50);
 
-            if (iobj.has_member ("asset_id")) item.asset_id = iobj.get_string_member ("asset_id");
-            if (iobj.has_member ("fit_mode")) item.fit_mode = ImageFitMode.from_string_id (iobj.get_string_member ("fit_mode"));
+            item.asset_id = json_str (iobj, "asset_id", item.asset_id);
+            item.fit_mode = ImageFitMode.from_string_id (json_str (iobj, "fit_mode", "contain"));
 
             return item;
         }
@@ -388,7 +427,7 @@ namespace Belfalas.Services {
             unowned uint8[] data = bytes.get_data ();
             if (data.length > 0) {
                 ssize_t written = writer.write_data (data);
-                if (written < 0) {
+                if (written < 0 || (size_t) written != data.length) {
                     throw new StorageError.IO_FAILED ("Failed writing ZIP data for %s: %s", path, writer.error_string ());
                 }
             }

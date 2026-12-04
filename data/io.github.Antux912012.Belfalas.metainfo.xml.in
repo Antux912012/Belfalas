@@ -29,6 +29,11 @@
     <mediatype>application/x-spiceup</mediatype>
   </provides>
   <releases>
+    <release version="1.0.9" date="2026-12-04">
+      <description>
+        <p>Researcher &amp; scientist release: full UTF-8 &amp; math rendering in built-in Beamer, Quarto/Imladris (.qmd/.rmd/.md/.tex) import &amp; batch figure slides, .pptx/.odp speaker notes &amp; aspect-ratio round-trip, OLE2 .ppt bounds hardening, Canvas Escape-to-commit + resize snapping + Slide/Item inspector + X/Y/W/H geometry, offline Web/Markdown math &amp; YAML title slides, Elrond AI slide-context &amp; in-place refine, and Presenter Cockpit direct laser pointing &amp; 720p UX polish.</p>
+      </description>
+    </release>
     <release version="1.0.8" date="2026-12-04">
       <description>
         <p>Added Elrond AI presentation assistant with multi-provider support (Ollama, LM Studio, llama.cpp, Google Gemini, Anthropic Claude, OpenAI, Groq, OpenRouter, GitHub Models, and custom OpenAI-compatible endpoints).</p>

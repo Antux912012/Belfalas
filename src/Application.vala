@@ -9,6 +9,7 @@ namespace Belfalas {
     public class Application : Adw.Application {
         private bool smoke_test = false;
         private bool smoke_test_canvas = false;
+        private string? screenshot_dir = null;
         private Gee.HashMap<string, Window> uri_registry = new Gee.HashMap<string, Window> ();
         private Gtk.CssProvider? accent_css_provider = null;
 
@@ -35,6 +36,15 @@ namespace Belfalas {
                 "Create a Canvas presentation, render, and exit",
                 null
             );
+
+            add_main_option (
+                "capture-screenshots",
+                0,
+                GLib.OptionFlags.NONE,
+                GLib.OptionArg.STRING,
+                "Capture 5 studio screenshots into DIR and exit",
+                "DIR"
+            );
         }
 
         protected override int handle_local_options (GLib.VariantDict options) {
@@ -43,6 +53,10 @@ namespace Belfalas {
             }
             if (options.contains ("smoke-test-canvas")) {
                 smoke_test_canvas = true;
+            }
+            string? sdir = null;
+            if (options.lookup ("capture-screenshots", "s", out sdir) && sdir != null && sdir.length > 0) {
+                screenshot_dir = sdir;
             }
             return -1;
         }
@@ -81,7 +95,19 @@ namespace Belfalas {
             apply_saved_color_scheme ();
 
             var quit_action = new GLib.SimpleAction ("quit", null);
-            quit_action.activate.connect (() => quit ());
+            quit_action.activate.connect (() => {
+                var wins = new Gee.ArrayList<Gtk.Window> ();
+                foreach (var w in get_windows ()) {
+                    wins.add (w);
+                }
+                if (wins.size == 0) {
+                    quit ();
+                    return;
+                }
+                foreach (var w in wins) {
+                    w.close ();
+                }
+            });
             add_action (quit_action);
             set_accels_for_action ("app.quit", { "<Control>q" });
 
@@ -178,7 +204,7 @@ namespace Belfalas {
                     hex = "#c88800";
                     break;
                 case "coral":
-                    hex = "#e66100";
+                    hex = "#e65b50";
                     break;
                 case "violet":
                     hex = "#9141ac";
@@ -212,6 +238,35 @@ namespace Belfalas {
                     win.create_default_presentation (Belfalas.Models.EngineKind.CANVAS);
                     GLib.Timeout.add (250, () => {
                         quit ();
+                        return GLib.Source.REMOVE;
+                    });
+                    return GLib.Source.REMOVE;
+                });
+            } else if (screenshot_dir != null) {
+                string out_dir = screenshot_dir;
+                DirUtils.create_with_parents (out_dir, 0755);
+                win.set_default_size (1200, 760);
+                GLib.Timeout.add (450, () => {
+                    capture_window_png (win, Path.build_filename (out_dir, "01-welcome.png"));
+                    win.create_default_presentation (Belfalas.Models.EngineKind.CANVAS);
+                    GLib.Timeout.add (550, () => {
+                        capture_window_png (win, Path.build_filename (out_dir, "02-canvas-studio.png"));
+                        win.create_default_presentation (Belfalas.Models.EngineKind.WEB_MARKDOWN);
+                        GLib.Timeout.add (900, () => {
+                            capture_window_png (win, Path.build_filename (out_dir, "03-web-studio.png"));
+                            win.create_default_presentation (Belfalas.Models.EngineKind.LATEX_BEAMER);
+                            GLib.Timeout.add (900, () => {
+                                capture_window_png (win, Path.build_filename (out_dir, "04-beamer-studio.png"));
+                                win.activate_action ("elrond-ai", null);
+                                GLib.Timeout.add (450, () => {
+                                    capture_window_png (win, Path.build_filename (out_dir, "05-elrond-ai.png"));
+                                    quit ();
+                                    return GLib.Source.REMOVE;
+                                });
+                                return GLib.Source.REMOVE;
+                            });
+                            return GLib.Source.REMOVE;
+                        });
                         return GLib.Source.REMOVE;
                     });
                     return GLib.Source.REMOVE;
@@ -419,6 +474,24 @@ namespace Belfalas {
                 || (dev_id >= 0x1600 && dev_id <= 0x163f); // Broadwell
         }
 
+        private static void capture_window_png (Window win, string out_path) {
+            var paintable = new Gtk.WidgetPaintable (win);
+            int w = int.max (1, win.get_width ());
+            int h = int.max (1, win.get_height ());
+            var snapshot = new Gtk.Snapshot ();
+            paintable.snapshot (snapshot, (double) w, (double) h);
+            var node = snapshot.to_node ();
+            if (node == null) return;
+            var renderer = win.get_renderer ();
+            if (renderer == null) return;
+            var rect = Graphene.Rect () {
+                origin = Graphene.Point () { x = 0.0f, y = 0.0f },
+                size = Graphene.Size () { width = (float) w, height = (float) h }
+            };
+            var tex = renderer.render_texture (node, rect);
+            tex.save_to_png (out_path);
+        }
+
         public static int main (string[] args) {
             Intl.setlocale (LocaleCategory.ALL, "");
             Intl.bindtextdomain (Config.GETTEXT_PACKAGE, Config.LOCALEDIR);
@@ -429,7 +502,7 @@ namespace Belfalas {
                 GLib.Environment.set_variable ("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1", false);
             }
             foreach (string arg in args) {
-                if (arg == "--smoke-test" || arg == "--smoke-test-canvas") {
+                if (arg == "--smoke-test" || arg == "--smoke-test-canvas" || arg.has_prefix ("--capture-screenshots")) {
                     GLib.Environment.set_variable ("GSK_RENDERER", "cairo", false);
                     break;
                 }

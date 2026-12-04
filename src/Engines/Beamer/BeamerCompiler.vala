@@ -73,8 +73,11 @@ max_print_line = 1000
             FileUtils.set_contents (Path.build_filename (dir, "texmf.cnf"), texmf_cnf);
 
             var deck = pres.beamer_deck ?? new BeamerDeckModel ();
-            var theme = ThemePreset.get_by_id (deck.theme_id);
-            string theme_tex = ThemeProjector.build_beamer_theme_tex (theme).replace ("\\\\", "\\");
+            string theme_id = (deck.theme_id != null && deck.theme_id.length > 0)
+                ? deck.theme_id
+                : pres.theme_id;
+            var theme = ThemePreset.get_by_id (theme_id);
+            string theme_tex = ThemeProjector.build_beamer_theme_tex (theme);
             FileUtils.set_contents (Path.build_filename (dir, "belfalas-theme.tex"), theme_tex);
             FileUtils.set_contents (Path.build_filename (dir, "main.tex"), deck.tex_source);
 
@@ -266,6 +269,15 @@ max_print_line = 1000
                 : pres.theme_id;
             var theme = ThemePreset.get_by_id (theme_id);
             var doc = parse_beamer_source (deck.tex_source, pres);
+            if (deck.font_size_pt > 0) {
+                doc.font_size_pt = deck.font_size_pt;
+            }
+            if (deck.beamer_theme != null && deck.beamer_theme.length > 0 && deck.beamer_theme != "default") {
+                doc.beamer_theme = deck.beamer_theme;
+            }
+            if (deck.color_theme != null && deck.color_theme.length > 0 && deck.color_theme != "default") {
+                doc.color_theme = deck.color_theme;
+            }
 
             double page_w = doc.aspect_4_3 ? 1024.0 : 1280.0;
             double page_h = doc.aspect_4_3 ? 768.0 : 720.0;
@@ -311,7 +323,25 @@ max_print_line = 1000
             ALERT_BLOCK,
             EXAMPLE_BLOCK,
             IMAGE,
-            EQUATION
+            EQUATION,
+            COLUMNS,
+            COLUMN,
+            TABLE,
+            VERBATIM
+        }
+
+        private class BeamerListItem : GLib.Object {
+            public string text { get; set; default = ""; }
+            public int level { get; set; default = 0; }
+            public bool is_enum { get; set; default = false; }
+            public int index { get; set; default = 1; }
+
+            public BeamerListItem (string text, int level, bool is_enum, int index) {
+                this.text = text;
+                this.level = level;
+                this.is_enum = is_enum;
+                this.index = index;
+            }
         }
 
         private class BeamerElement : GLib.Object {
@@ -319,11 +349,18 @@ max_print_line = 1000
             public string title { get; set; default = ""; }
             public string text { get; set; default = ""; }
             public string image_path { get; set; default = ""; }
+            public double width_frac { get; set; default = 0.0; }
             public Gee.ArrayList<string> items { get; owned set; }
+            public Gee.ArrayList<BeamerListItem> list_items { get; owned set; }
+            public Gee.ArrayList<BeamerElement> children { get; owned set; }
+            public Gee.ArrayList<Gee.ArrayList<string>> table_rows { get; owned set; }
 
             public BeamerElement (BeamerElemKind kind) {
                 this.kind = kind;
                 this.items = new Gee.ArrayList<string> ();
+                this.list_items = new Gee.ArrayList<BeamerListItem> ();
+                this.children = new Gee.ArrayList<BeamerElement> ();
+                this.table_rows = new Gee.ArrayList<Gee.ArrayList<string>> ();
             }
         }
 
@@ -347,6 +384,9 @@ max_print_line = 1000
             public string institute { get; set; default = ""; }
             public string date { get; set; default = ""; }
             public bool aspect_4_3 { get; set; default = false; }
+            public int font_size_pt { get; set; default = 11; }
+            public string beamer_theme { get; set; default = "default"; }
+            public string color_theme { get; set; default = "default"; }
             public Gee.ArrayList<BeamerFrame> frames { get; owned set; }
 
             public BeamerDoc () {
@@ -357,7 +397,45 @@ max_print_line = 1000
         private static string strip_tex_comments (string src) {
             var sb = new StringBuilder ();
             string[] lines = src.split ("\n");
+            string? verbatim_end = null;
+            string[] verb_envs = { "verbatim", "verbatim*", "lstlisting", "minted" };
+
             foreach (string line in lines) {
+                if (verbatim_end != null) {
+                    sb.append (line);
+                    sb.append_c ('\n');
+                    if (line.contains (verbatim_end)) {
+                        verbatim_end = null;
+                    }
+                    continue;
+                }
+
+                string? opened_end = null;
+                foreach (string env in verb_envs) {
+                    string btag = "\\begin{" + env + "}";
+                    string etag = "\\end{" + env + "}";
+                    int bidx = line.index_of (btag);
+                    if (bidx >= 0) {
+                        int eidx = line.index_of (etag, bidx + btag.length);
+                        if (eidx < 0) {
+                            opened_end = etag;
+                        } else {
+                            // Closed on the same line: preserve whole line
+                            opened_end = "";
+                        }
+                        break;
+                    }
+                }
+
+                if (opened_end != null) {
+                    sb.append (line);
+                    sb.append_c ('\n');
+                    if (opened_end.length > 0) {
+                        verbatim_end = opened_end;
+                    }
+                    continue;
+                }
+
                 bool escaped = false;
                 int cut = -1;
                 for (int i = 0; i < line.length; i++) {
@@ -435,23 +513,218 @@ max_print_line = 1000
             return "";
         }
 
-        private static string tex_inline_to_pango (string raw) {
+        private static string? lookup_tex_symbol (string cmd) {
+            switch (cmd) {
+                // Greek lowercase
+                case "alpha": return "α";
+                case "beta": return "β";
+                case "gamma": return "γ";
+                case "delta": return "δ";
+                case "epsilon":
+                case "varepsilon": return "ε";
+                case "zeta": return "ζ";
+                case "eta": return "η";
+                case "theta": return "θ";
+                case "vartheta": return "ϑ";
+                case "iota": return "ι";
+                case "kappa": return "κ";
+                case "lambda": return "λ";
+                case "mu": return "μ";
+                case "nu": return "ν";
+                case "xi": return "ξ";
+                case "pi": return "π";
+                case "varpi": return "ϖ";
+                case "rho": return "ρ";
+                case "varrho": return "ϱ";
+                case "sigma": return "σ";
+                case "varsigma": return "ς";
+                case "tau": return "τ";
+                case "upsilon": return "υ";
+                case "phi": return "φ";
+                case "varphi": return "ϕ";
+                case "chi": return "χ";
+                case "psi": return "ψ";
+                case "omega": return "ω";
+                // Greek uppercase
+                case "Gamma": return "Γ";
+                case "Delta": return "Δ";
+                case "Theta": return "Θ";
+                case "Lambda": return "Λ";
+                case "Xi": return "Ξ";
+                case "Pi": return "Π";
+                case "Sigma": return "Σ";
+                case "Upsilon": return "Υ";
+                case "Phi": return "Φ";
+                case "Psi": return "Ψ";
+                case "Omega": return "Ω";
+                // Operators & relations
+                case "pm": return "±";
+                case "mp": return "∓";
+                case "times": return "×";
+                case "div": return "÷";
+                case "cdot": return "·";
+                case "ast": return "∗";
+                case "star": return "⋆";
+                case "circ": return "∘";
+                case "bullet":
+                case "textbullet": return "•";
+                case "leq":
+                case "le": return "≤";
+                case "geq":
+                case "ge": return "≥";
+                case "neq":
+                case "ne": return "≠";
+                case "approx": return "≈";
+                case "equiv": return "≡";
+                case "sim": return "∼";
+                case "simeq": return "≃";
+                case "cong": return "≅";
+                case "propto": return "∝";
+                case "ll": return "≪";
+                case "gg": return "≫";
+                // Arrows
+                case "rightarrow":
+                case "to":
+                case "textrightarrow": return "→";
+                case "leftarrow":
+                case "gets":
+                case "textleftarrow": return "←";
+                case "leftrightarrow": return "↔";
+                case "Rightarrow": return "⇒";
+                case "Leftarrow": return "⇐";
+                case "Leftrightarrow":
+                case "iff": return "⇔";
+                case "implies": return "⟹";
+                case "mapsto": return "↦";
+                case "uparrow": return "↑";
+                case "downarrow": return "↓";
+                // Sets, logic & calculus
+                case "infty": return "∞";
+                case "partial": return "∂";
+                case "nabla": return "∇";
+                case "forall": return "∀";
+                case "exists": return "∃";
+                case "nexists": return "∄";
+                case "in": return "∈";
+                case "notin": return "∉";
+                case "ni": return "∋";
+                case "subset": return "⊂";
+                case "supset": return "⊃";
+                case "subseteq": return "⊆";
+                case "supseteq": return "⊇";
+                case "cup": return "∪";
+                case "cap": return "∩";
+                case "emptyset":
+                case "varnothing": return "∅";
+                case "sum": return "∑";
+                case "prod": return "∏";
+                case "int": return "∫";
+                case "iint": return "∬";
+                case "oint": return "∮";
+                case "land":
+                case "wedge": return "∧";
+                case "lor":
+                case "vee": return "∨";
+                case "lnot":
+                case "neg": return "¬";
+                case "therefore": return "∴";
+                case "because": return "∵";
+                case "dots":
+                case "ldots":
+                case "textellipsis": return "…";
+                case "cdots": return "⋯";
+                case "vdots": return "⋮";
+                case "ddots": return "⋱";
+                case "langle": return "⟨";
+                case "rangle": return "⟩";
+                case "lceil": return "⌈";
+                case "rceil": return "⌉";
+                case "lfloor": return "⌊";
+                case "rfloor": return "⌋";
+                case "checkmark": return "✓";
+                case "degree":
+                case "textdegree": return "°";
+                case "euro":
+                case "texteuro": return "€";
+                default: return null;
+            }
+        }
+
+        private static bool is_math_func (string cmd) {
+            switch (cmd) {
+                case "sin": case "cos": case "tan": case "cot": case "sec": case "csc":
+                case "arcsin": case "arccos": case "arctan": case "sinh": case "cosh": case "tanh":
+                case "log": case "ln": case "lg": case "exp": case "lim": case "limsup": case "liminf":
+                case "max": case "min": case "sup": case "inf": case "arg": case "det": case "dim":
+                case "ker": case "gcd": case "Pr": case "mod": case "bmod": case "pmod":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static int find_unescaped_char (string s, int start, char target) {
+            for (int i = start; i < s.length; i++) {
+                if (s[i] == target && (i == 0 || s[i - 1] != '\\')) {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        private static int read_math_atom (string raw, int pos, out string atom) {
+            atom = "";
+            int p = skip_ws (raw, pos);
+            if (p >= raw.length) return p;
+            if (raw[p] == '{') {
+                int next = read_delimited (raw, p, '{', '}', out atom);
+                if (next >= 0) return next;
+            }
+            if (raw[p] == '\\') {
+                int j = p + 1;
+                while (j < raw.length && raw[j].isalpha ()) j++;
+                if (j > p + 1) {
+                    atom = raw.substring (p, j - p);
+                    return j;
+                }
+            }
+            int next_i = p;
+            unichar uc;
+            if (raw.get_next_char (ref next_i, out uc)) {
+                atom = uc.to_string ();
+                return next_i;
+            }
+            return p + 1;
+        }
+
+        private static string tex_math_to_pango (string raw) {
             var sb = new StringBuilder ();
             int i = 0;
             int n = raw.length;
             while (i < n) {
-                char c = raw[i];
-                if (c == '~') {
-                    sb.append_c (' ');
-                    i++;
+                unichar uc;
+                if (!raw.get_next_char (ref i, out uc)) break;
+
+                if (uc == (unichar) '^' || uc == (unichar) '_') {
+                    string atom;
+                    i = read_math_atom (raw, i, out atom);
+                    string tag = (uc == (unichar) '^') ? "sup" : "sub";
+                    sb.append_printf ("<%s>%s</%s>", tag, tex_math_to_pango (atom), tag);
                     continue;
                 }
-                if (c == '\\') {
-                    if (i + 1 < n) {
-                        char nxt = raw[i + 1];
-                        if (nxt == '\\') {
+
+                if (uc == (unichar) '&') {
+                    sb.append ("  ");
+                    continue;
+                }
+
+                if (uc == (unichar) '\\') {
+                    int after_nxt = i;
+                    unichar nxt = 0;
+                    if (i < n && !raw[i].isalpha () && raw.get_next_char (ref after_nxt, out nxt)) {
+                        if (nxt == (unichar) '\\') {
                             sb.append_c ('\n');
-                            i += 2;
+                            i = after_nxt;
                             if (i < n && raw[i] == '[') {
                                 string skip_opt;
                                 int after_opt = read_delimited (raw, i, '[', ']', out skip_opt);
@@ -459,27 +732,285 @@ max_print_line = 1000
                             }
                             continue;
                         }
-                        if (nxt == '&' || nxt == '%' || nxt == '$' || nxt == '_' || nxt == '#' || nxt == '{' || nxt == '}') {
-                            sb.append (GLib.Markup.escape_text (nxt.to_string ()));
-                            i += 2;
-                            continue;
-                        }
-                        if (nxt == ' ') {
+                        if (nxt == (unichar) ',' || nxt == (unichar) ';' || nxt == (unichar) ':' || nxt == (unichar) ' ') {
                             sb.append_c (' ');
-                            i += 2;
+                            i = after_nxt;
                             continue;
                         }
+                        if (nxt == (unichar) '!') {
+                            i = after_nxt;
+                            continue;
+                        }
+                        if (nxt == (unichar) '{' || nxt == (unichar) '}' || nxt == (unichar) '%'
+                            || nxt == (unichar) '$' || nxt == (unichar) '&' || nxt == (unichar) '#'
+                            || nxt == (unichar) '_') {
+                            sb.append (GLib.Markup.escape_text (nxt.to_string ()));
+                            i = after_nxt;
+                            continue;
+                        }
+                        i = after_nxt;
+                        continue;
                     }
-                    int j = i + 1;
+
+                    int j = i;
                     while (j < n && raw[j].isalpha ()) j++;
-                    string cmd = raw.substring (i + 1, j - (i + 1));
-                    if (cmd == "textbf" || cmd == "textit" || cmd == "emph" || cmd == "texttt") {
+                    string cmd = raw.substring (i, j - i);
+
+                    if (cmd == "frac" || cmd == "dfrac" || cmd == "tfrac") {
+                        string num_str, den_str;
+                        int p1 = read_math_atom (raw, j, out num_str);
+                        int p2 = read_math_atom (raw, p1, out den_str);
+                        string num_p = tex_math_to_pango (num_str);
+                        string den_p = tex_math_to_pango (den_str);
+                        bool wrap_n = num_str.contains (" ") || num_str.contains ("+") || num_str.contains ("-");
+                        bool wrap_d = den_str.contains (" ") || den_str.contains ("+") || den_str.contains ("-");
+                        sb.append (wrap_n ? "(" + num_p + ")" : num_p);
+                        sb.append_c ('/');
+                        sb.append (wrap_d ? "(" + den_p + ")" : den_p);
+                        i = p2;
+                        continue;
+                    } else if (cmd == "sqrt") {
+                        int p = skip_ws (raw, j);
+                        if (p < n && raw[p] == '[') {
+                            string root_n;
+                            int nx = read_delimited (raw, p, '[', ']', out root_n);
+                            if (nx >= 0) {
+                                sb.append_printf ("<sup>%s</sup>", tex_math_to_pango (root_n));
+                                p = nx;
+                            }
+                        }
+                        string arg;
+                        i = read_math_atom (raw, p, out arg);
+                        string inner_p = tex_math_to_pango (arg);
+                        sb.append ("√");
+                        if (arg.char_count () > 1 || arg.contains (" ")) {
+                            sb.append_printf ("(%s)", inner_p);
+                        } else {
+                            sb.append (inner_p);
+                        }
+                        continue;
+                    } else if (cmd == "text" || cmd == "mathrm" || cmd == "operatorname") {
                         int p = skip_ws (raw, j);
                         string inner;
                         int next = read_delimited (raw, p, '{', '}', out inner);
                         if (next >= 0) {
-                            string tag = (cmd == "textbf") ? "b" : (cmd == "texttt") ? "tt" : "i";
+                            sb.append (tex_inline_to_pango (inner));
+                            i = next;
+                            continue;
+                        }
+                    } else if (cmd == "mathbf" || cmd == "textbf" || cmd == "boldsymbol") {
+                        int p = skip_ws (raw, j);
+                        string inner;
+                        int next = read_delimited (raw, p, '{', '}', out inner);
+                        if (next >= 0) {
+                            sb.append_printf ("<b>%s</b>", tex_math_to_pango (inner));
+                            i = next;
+                            continue;
+                        }
+                    } else if (cmd == "mathit" || cmd == "mathcal") {
+                        int p = skip_ws (raw, j);
+                        string inner;
+                        int next = read_delimited (raw, p, '{', '}', out inner);
+                        if (next >= 0) {
+                            sb.append_printf ("<i>%s</i>", tex_math_to_pango (inner));
+                            i = next;
+                            continue;
+                        }
+                    } else if (cmd == "mathbb") {
+                        int p = skip_ws (raw, j);
+                        string inner;
+                        int next = read_delimited (raw, p, '{', '}', out inner);
+                        if (next >= 0) {
+                            string t = inner.strip ();
+                            if (t == "R") sb.append ("ℝ");
+                            else if (t == "N") sb.append ("ℕ");
+                            else if (t == "Z") sb.append ("ℤ");
+                            else if (t == "Q") sb.append ("ℚ");
+                            else if (t == "C") sb.append ("ℂ");
+                            else if (t == "E") sb.append ("𝔼");
+                            else if (t == "P") sb.append ("ℙ");
+                            else sb.append (GLib.Markup.escape_text (t));
+                            i = next;
+                            continue;
+                        }
+                    } else if (cmd == "left" || cmd == "right") {
+                        int p = skip_ws (raw, j);
+                        if (p < n && raw[p] == '.') {
+                            i = p + 1;
+                        } else {
+                            i = j;
+                        }
+                        continue;
+                    } else if (cmd == "quad" || cmd == "qquad") {
+                        sb.append ("  ");
+                        i = j;
+                        continue;
+                    } else if (cmd == "label" || cmd == "tag" || cmd == "nonumber" || cmd == "notag") {
+                        if (cmd == "label" || cmd == "tag") {
+                            int p = skip_ws (raw, j);
+                            string dummy;
+                            int next = read_delimited (raw, p, '{', '}', out dummy);
+                            i = (next >= 0) ? next : j;
+                        } else {
+                            i = j;
+                        }
+                        continue;
+                    }
+
+                    string? sym = lookup_tex_symbol (cmd);
+                    if (sym != null) {
+                        sb.append (GLib.Markup.escape_text (sym));
+                        i = j;
+                        continue;
+                    }
+                    if (is_math_func (cmd)) {
+                        sb.append (GLib.Markup.escape_text (cmd));
+                        i = j;
+                        continue;
+                    }
+
+                    i = (j > i) ? j : i;
+                    continue;
+                }
+
+                if (uc == (unichar) '{' || uc == (unichar) '}' || uc == (unichar) '\r') {
+                    continue;
+                }
+                if (uc == (unichar) '\n') {
+                    sb.append_c (' ');
+                    continue;
+                }
+                sb.append (GLib.Markup.escape_text (uc.to_string ()));
+            }
+            return sb.str.strip ();
+        }
+
+        private static string tex_inline_to_pango (string raw) {
+            var sb = new StringBuilder ();
+            int i = 0;
+            int n = raw.length;
+            while (i < n) {
+                unichar uc;
+                if (!raw.get_next_char (ref i, out uc)) break;
+
+                if (uc == (unichar) '~') {
+                    sb.append_c (' ');
+                    continue;
+                }
+
+                if (uc == (unichar) '$') {
+                    if (i < n && raw[i] == '$') {
+                        int end_dd = raw.index_of ("$$", i + 1);
+                        if (end_dd >= 0) {
+                            sb.append (tex_math_to_pango (raw.substring (i + 1, end_dd - (i + 1))));
+                            i = end_dd + 2;
+                            continue;
+                        }
+                    } else {
+                        int end_d = find_unescaped_char (raw, i, '$');
+                        if (end_d >= 0) {
+                            sb.append (tex_math_to_pango (raw.substring (i, end_d - i)));
+                            i = end_d + 1;
+                            continue;
+                        }
+                    }
+                    sb.append_c ('$');
+                    continue;
+                }
+
+                if (uc == (unichar) '\\') {
+                    int after_nxt = i;
+                    unichar nxt = 0;
+                    if (i < n && !raw[i].isalpha () && raw.get_next_char (ref after_nxt, out nxt)) {
+                        if (nxt == (unichar) '\\') {
+                            sb.append_c ('\n');
+                            i = after_nxt;
+                            if (i < n && raw[i] == '[') {
+                                string skip_opt;
+                                int after_opt = read_delimited (raw, i, '[', ']', out skip_opt);
+                                if (after_opt >= 0) i = after_opt;
+                            }
+                            continue;
+                        }
+                        if (nxt == (unichar) '[') {
+                            int end_bm = raw.index_of ("\\]", after_nxt);
+                            if (end_bm >= 0) {
+                                sb.append (tex_math_to_pango (raw.substring (after_nxt, end_bm - after_nxt)));
+                                i = end_bm + 2;
+                                continue;
+                            }
+                        }
+                        if (nxt == (unichar) '(') {
+                            int end_pm = raw.index_of ("\\)", after_nxt);
+                            if (end_pm >= 0) {
+                                sb.append (tex_math_to_pango (raw.substring (after_nxt, end_pm - after_nxt)));
+                                i = end_pm + 2;
+                                continue;
+                            }
+                        }
+                        if (nxt == (unichar) '&' || nxt == (unichar) '%' || nxt == (unichar) '$'
+                            || nxt == (unichar) '_' || nxt == (unichar) '#' || nxt == (unichar) '{'
+                            || nxt == (unichar) '}') {
+                            sb.append (GLib.Markup.escape_text (nxt.to_string ()));
+                            i = after_nxt;
+                            continue;
+                        }
+                        if (nxt == (unichar) ' ' || nxt == (unichar) ',' || nxt == (unichar) ';') {
+                            sb.append_c (' ');
+                            i = after_nxt;
+                            continue;
+                        }
+                        i = after_nxt;
+                        continue;
+                    }
+
+                    int j = i;
+                    while (j < n && raw[j].isalpha ()) j++;
+                    string cmd = raw.substring (i, j - i);
+
+                    if (cmd == "textbf" || cmd == "textit" || cmd == "emph" || cmd == "texttt" || cmd == "underline") {
+                        int p = skip_ws (raw, j);
+                        string inner;
+                        int next = read_delimited (raw, p, '{', '}', out inner);
+                        if (next >= 0) {
+                            string tag = (cmd == "textbf") ? "b"
+                                : (cmd == "texttt") ? "tt"
+                                : (cmd == "underline") ? "u"
+                                : "i";
                             sb.append_printf ("<%s>%s</%s>", tag, tex_inline_to_pango (inner), tag);
+                            i = next;
+                            continue;
+                        }
+                    } else if (cmd == "textsuperscript" || cmd == "textsubscript") {
+                        int p = skip_ws (raw, j);
+                        string inner;
+                        int next = read_delimited (raw, p, '{', '}', out inner);
+                        if (next >= 0) {
+                            string tag = (cmd == "textsuperscript") ? "sup" : "sub";
+                            sb.append_printf ("<%s>%s</%s>", tag, tex_inline_to_pango (inner), tag);
+                            i = next;
+                            continue;
+                        }
+                    } else if (cmd == "textcolor" || cmd == "href") {
+                        int p = skip_ws (raw, j);
+                        string first_arg;
+                        int next1 = read_delimited (raw, p, '{', '}', out first_arg);
+                        if (next1 >= 0) {
+                            int p2 = skip_ws (raw, next1);
+                            string second_arg;
+                            int next2 = read_delimited (raw, p2, '{', '}', out second_arg);
+                            if (next2 >= 0) {
+                                sb.append (tex_inline_to_pango (second_arg));
+                                i = next2;
+                                continue;
+                            }
+                        }
+                    } else if (cmd == "url") {
+                        int p = skip_ws (raw, j);
+                        string u;
+                        int next = read_delimited (raw, p, '{', '}', out u);
+                        if (next >= 0) {
+                            sb.append_printf ("<tt>%s</tt>", GLib.Markup.escape_text (u));
                             i = next;
                             continue;
                         }
@@ -518,25 +1049,46 @@ max_print_line = 1000
                         sb.append (GLib.Markup.escape_text (now.format ("%Y-%m-%d")));
                         i = j;
                         continue;
+                    } else {
+                        string? sym = lookup_tex_symbol (cmd);
+                        if (sym != null) {
+                            sb.append (GLib.Markup.escape_text (sym));
+                            i = j;
+                            continue;
+                        }
                     }
-                    i = (j > i + 1) ? j : i + 1;
+                    i = (j > i) ? j : i;
                     continue;
                 }
-                if (c == '{' || c == '}') {
-                    i++;
+
+                if (uc == (unichar) '-' && i < n && raw[i] == '-') {
+                    if (i + 1 < n && raw[i + 1] == '-') {
+                        sb.append ("—");
+                        i += 2;
+                    } else {
+                        sb.append ("–");
+                        i += 1;
+                    }
                     continue;
                 }
-                if (c == '\r') {
-                    i++;
+                if (uc == (unichar) '`' && i < n && raw[i] == '`') {
+                    sb.append ("“");
+                    i += 1;
                     continue;
                 }
-                if (c == '\n') {
+                if (uc == (unichar) '\'' && i < n && raw[i] == '\'') {
+                    sb.append ("”");
+                    i += 1;
+                    continue;
+                }
+                if (uc == (unichar) '{' || uc == (unichar) '}' || uc == (unichar) '\r') {
+                    continue;
+                }
+                if (uc == (unichar) '\n') {
                     sb.append_c (' ');
-                    i++;
                     continue;
                 }
-                sb.append (GLib.Markup.escape_text (c.to_string ()));
-                i++;
+                sb.append (GLib.Markup.escape_text (uc.to_string ()));
             }
             return sb.str.strip ();
         }
@@ -554,9 +1106,21 @@ max_print_line = 1000
                     if (read_delimited (src, p, '[', ']', out opts) >= 0) {
                         if (opts.contains ("aspectratio=43")) doc.aspect_4_3 = true;
                         else if (opts.contains ("aspectratio=169")) doc.aspect_4_3 = false;
+                        int[] pt_sizes = { 20, 17, 14, 12, 11, 10, 9, 8 };
+                        foreach (int pt in pt_sizes) {
+                            if (opts.contains ("%dpt".printf (pt))) {
+                                doc.font_size_pt = pt;
+                                break;
+                            }
+                        }
                     }
                 }
             }
+
+            string ut = extract_cmd_arg (src, "usetheme");
+            if (ut.length > 0) doc.beamer_theme = ut;
+            string uct = extract_cmd_arg (src, "usecolortheme");
+            if (uct.length > 0) doc.color_theme = uct;
 
             doc.title = extract_cmd_arg (src, "title");
             doc.subtitle = extract_cmd_arg (src, "subtitle");
@@ -593,12 +1157,21 @@ max_print_line = 1000
                 frame.section = current_section;
 
                 int p = skip_ws (body, inner_start);
-                if (p < end_frm && body[p] == '[') {
-                    string opts;
-                    int next = read_delimited (body, p, '[', ']', out opts);
-                    if (next >= 0 && next <= end_frm) {
-                        if (opts.contains ("plain")) frame.is_plain = true;
-                        p = skip_ws (body, next);
+                for (int pass = 0; pass < 2; pass++) {
+                    if (p < end_frm && body[p] == '<') {
+                        string overlay;
+                        int next = read_delimited (body, p, '<', '>', out overlay);
+                        if (next >= 0 && next <= end_frm) {
+                            p = skip_ws (body, next);
+                        }
+                    }
+                    if (p < end_frm && body[p] == '[') {
+                        string opts;
+                        int next = read_delimited (body, p, '[', ']', out opts);
+                        if (next >= 0 && next <= end_frm) {
+                            if (opts.contains ("plain")) frame.is_plain = true;
+                            p = skip_ws (body, next);
+                        }
                     }
                 }
                 if (p < end_frm && body[p] == '{') {
@@ -645,6 +1218,115 @@ max_print_line = 1000
             return doc;
         }
 
+        private static int find_matching_end_env (string src, string env, int search_from) {
+            string begin_tag = "\\begin{" + env + "}";
+            string end_tag = "\\end{" + env + "}";
+            int depth = 1;
+            int pos = search_from;
+            while (pos < src.length) {
+                int next_b = src.index_of (begin_tag, pos);
+                int next_e = src.index_of (end_tag, pos);
+                if (next_e < 0) return -1;
+                if (next_b >= 0 && next_b < next_e) {
+                    depth++;
+                    pos = next_b + begin_tag.length;
+                } else {
+                    depth--;
+                    if (depth == 0) return next_e;
+                    pos = next_e + end_tag.length;
+                }
+            }
+            return -1;
+        }
+
+        private static double parse_column_width (string spec) {
+            int idx = 0;
+            while (idx < spec.length && !spec[idx].isdigit () && spec[idx] != '.') {
+                idx++;
+            }
+            int end = idx;
+            while (end < spec.length && (spec[end].isdigit () || spec[end] == '.')) {
+                end++;
+            }
+            if (end > idx) {
+                double val = double.parse (spec.substring (idx, end - idx));
+                if (val > 0.05 && val <= 1.0) {
+                    return val;
+                }
+            }
+            return 0.0;
+        }
+
+        private static void parse_columns_element (string inner, Gee.ArrayList<BeamerElement> out_elems) {
+            var cols_el = new BeamerElement (BeamerElemKind.COLUMNS);
+            int pos = 0;
+            while (pos < inner.length) {
+                int col_idx = inner.index_of ("\\begin{column}", pos);
+                if (col_idx < 0) break;
+                int end_col = find_matching_end_env (inner, "column", col_idx + "\\begin{column}".length);
+                if (end_col < 0) break;
+
+                int p = skip_ws (inner, col_idx + "\\begin{column}".length);
+                double wfrac = 0.0;
+                if (p < end_col && inner[p] == '{') {
+                    string wspec;
+                    int nx = read_delimited (inner, p, '{', '}', out wspec);
+                    if (nx >= 0) {
+                        wfrac = parse_column_width (wspec);
+                        p = nx;
+                    }
+                }
+                var col_el = new BeamerElement (BeamerElemKind.COLUMN);
+                col_el.width_frac = wfrac;
+                parse_frame_elements (inner.substring (p, end_col - p), col_el.children);
+                cols_el.children.add (col_el);
+                pos = end_col + "\\end{column}".length;
+            }
+            if (cols_el.children.size > 0) {
+                out_elems.add (cols_el);
+            } else {
+                parse_frame_elements (inner, out_elems);
+            }
+        }
+
+        private static Gee.ArrayList<string> split_unescaped_amp (string row_str) {
+            var cells = new Gee.ArrayList<string> ();
+            int start = 0;
+            for (int i = 0; i < row_str.length; i++) {
+                if (row_str[i] == '&' && (i == 0 || row_str[i - 1] != '\\')) {
+                    cells.add (row_str.substring (start, i - start).strip ());
+                    start = i + 1;
+                }
+            }
+            cells.add (row_str.substring (start).strip ());
+            return cells;
+        }
+
+        private static void parse_tabular_rows (string inner, Gee.ArrayList<Gee.ArrayList<string>> out_rows) {
+            string cleaned = inner.replace ("\\toprule", "")
+                .replace ("\\midrule", "")
+                .replace ("\\bottomrule", "")
+                .replace ("\\hline", "");
+            // Strip \cline{...}
+            int cidx = 0;
+            while ((cidx = cleaned.index_of ("\\cline", cidx)) >= 0) {
+                int p = skip_ws (cleaned, cidx + "\\cline".length);
+                string dummy;
+                int nx = read_delimited (cleaned, p, '{', '}', out dummy);
+                if (nx >= 0) {
+                    cleaned = cleaned.substring (0, cidx) + cleaned.substring (nx);
+                } else {
+                    cidx += "\\cline".length;
+                }
+            }
+            string[] raw_rows = cleaned.split ("\\\\");
+            foreach (string r in raw_rows) {
+                string t = r.strip ();
+                if (t.length == 0) continue;
+                out_rows.add (split_unescaped_amp (t));
+            }
+        }
+
         private static void parse_frame_elements (string body, Gee.ArrayList<BeamerElement> out_elems) {
             int pos = 0;
             int n = body.length;
@@ -656,6 +1338,28 @@ max_print_line = 1000
                 }
                 if (next_env > pos) {
                     add_paragraph_chunks (body.substring (pos, next_env - pos), out_elems);
+                }
+
+                if (body.substring (next_env).has_prefix ("\\[")) {
+                    int end_bm = body.index_of ("\\]", next_env + 2);
+                    if (end_bm >= 0) {
+                        var el = new BeamerElement (BeamerElemKind.EQUATION);
+                        el.text = body.substring (next_env + 2, end_bm - (next_env + 2)).strip ();
+                        out_elems.add (el);
+                        pos = end_bm + 2;
+                        continue;
+                    }
+                }
+
+                if (body.substring (next_env).has_prefix ("$$")) {
+                    int end_dd = body.index_of ("$$", next_env + 2);
+                    if (end_dd >= 0) {
+                        var el = new BeamerElement (BeamerElemKind.EQUATION);
+                        el.text = body.substring (next_env + 2, end_dd - (next_env + 2)).strip ();
+                        out_elems.add (el);
+                        pos = end_dd + 2;
+                        continue;
+                    }
                 }
 
                 if (body.substring (next_env).has_prefix ("\\includegraphics")) {
@@ -676,29 +1380,40 @@ max_print_line = 1000
                     }
                 }
 
-                string[] envs = { "itemize", "enumerate", "block", "alertblock", "exampleblock", "equation", "figure", "columns", "column" };
+                string[] envs = {
+                    "itemize", "enumerate", "block", "alertblock", "exampleblock",
+                    "equation*", "equation", "align*", "align", "gather*", "gather", "multline*", "multline",
+                    "verbatim*", "verbatim", "lstlisting", "minted",
+                    "tabular", "figure", "columns", "column"
+                };
                 bool matched = false;
                 foreach (string env in envs) {
                     string begin_tag = "\\begin{" + env + "}";
                     if (body.substring (next_env).has_prefix (begin_tag)) {
                         string end_tag = "\\end{" + env + "}";
-                        int end_idx = body.index_of (end_tag, next_env + begin_tag.length);
+                        int end_idx = find_matching_end_env (body, env, next_env + begin_tag.length);
                         if (end_idx < 0) break;
 
                         int inner_p = skip_ws (body, next_env + begin_tag.length);
-                        if (env == "columns" || env == "column" || env == "figure") {
-                            if (env == "columns" && inner_p < end_idx && body[inner_p] == '[') {
+                        if (env == "columns") {
+                            if (inner_p < end_idx && body[inner_p] == '[') {
                                 string d; int nx = read_delimited (body, inner_p, '[', ']', out d);
                                 if (nx >= 0) inner_p = nx;
-                            } else if (env == "column" && inner_p < end_idx && body[inner_p] == '{') {
+                            }
+                            parse_columns_element (body.substring (inner_p, end_idx - inner_p), out_elems);
+                        } else if (env == "column" || env == "figure") {
+                            if (env == "column" && inner_p < end_idx && body[inner_p] == '{') {
                                 string d; int nx = read_delimited (body, inner_p, '{', '}', out d);
+                                if (nx >= 0) inner_p = nx;
+                            } else if (env == "figure" && inner_p < end_idx && body[inner_p] == '[') {
+                                string d; int nx = read_delimited (body, inner_p, '[', ']', out d);
                                 if (nx >= 0) inner_p = nx;
                             }
                             parse_frame_elements (body.substring (inner_p, end_idx - inner_p), out_elems);
                         } else if (env == "itemize" || env == "enumerate") {
                             var el = new BeamerElement (env == "enumerate" ? BeamerElemKind.ENUM_LIST : BeamerElemKind.BULLET_LIST);
-                            parse_list_items (body.substring (inner_p, end_idx - inner_p), el.items);
-                            if (el.items.size > 0) out_elems.add (el);
+                            parse_list_items (body.substring (inner_p, end_idx - inner_p), env == "enumerate", el.list_items, el.items);
+                            if (el.list_items.size > 0) out_elems.add (el);
                         } else if (env == "block" || env == "alertblock" || env == "exampleblock") {
                             string btitle = "";
                             if (inner_p < end_idx && body[inner_p] == '{') {
@@ -710,11 +1425,43 @@ max_print_line = 1000
                                 : BeamerElemKind.BLOCK;
                             var el = new BeamerElement (kind);
                             el.title = btitle.strip ();
-                            el.text = body.substring (inner_p, end_idx - inner_p).strip ();
+                            string block_inner = body.substring (inner_p, end_idx - inner_p).strip ();
+                            el.text = block_inner;
+                            parse_frame_elements (block_inner, el.children);
                             out_elems.add (el);
-                        } else if (env == "equation") {
+                        } else if (env == "equation" || env == "equation*" || env == "align" || env == "align*"
+                            || env == "gather" || env == "gather*" || env == "multline" || env == "multline*") {
                             var el = new BeamerElement (BeamerElemKind.EQUATION);
                             el.text = body.substring (inner_p, end_idx - inner_p).strip ();
+                            out_elems.add (el);
+                        } else if (env == "tabular") {
+                            if (inner_p < end_idx && body[inner_p] == '[') {
+                                string d; int nx = read_delimited (body, inner_p, '[', ']', out d);
+                                if (nx >= 0) inner_p = skip_ws (body, nx);
+                            }
+                            if (inner_p < end_idx && body[inner_p] == '{') {
+                                string spec; int nx = read_delimited (body, inner_p, '{', '}', out spec);
+                                if (nx >= 0) inner_p = nx;
+                            }
+                            var el = new BeamerElement (BeamerElemKind.TABLE);
+                            parse_tabular_rows (body.substring (inner_p, end_idx - inner_p), el.table_rows);
+                            if (el.table_rows.size > 0) out_elems.add (el);
+                        } else if (env == "verbatim" || env == "verbatim*" || env == "lstlisting" || env == "minted") {
+                            int v_start = next_env + begin_tag.length;
+                            if (v_start < end_idx && body[v_start] == '[') {
+                                string d; int nx = read_delimited (body, v_start, '[', ']', out d);
+                                if (nx >= 0) v_start = nx;
+                            }
+                            if (env == "minted") {
+                                int p_lang = skip_ws (body, v_start);
+                                if (p_lang < end_idx && body[p_lang] == '{') {
+                                    string d; int nx = read_delimited (body, p_lang, '{', '}', out d);
+                                    if (nx >= 0) v_start = nx;
+                                }
+                            }
+                            if (v_start < end_idx && body[v_start] == '\n') v_start++;
+                            var el = new BeamerElement (BeamerElemKind.VERBATIM);
+                            el.text = body.substring (v_start, end_idx - v_start).chomp ();
                             out_elems.add (el);
                         }
 
@@ -732,9 +1479,16 @@ max_print_line = 1000
         private static int find_next_token (string body, int start) {
             string[] tokens = {
                 "\\begin{itemize}", "\\begin{enumerate}", "\\begin{block}",
-                "\\begin{alertblock}", "\\begin{exampleblock}", "\\begin{equation}",
-                "\\begin{figure}", "\\begin{columns}", "\\begin{column}",
-                "\\includegraphics"
+                "\\begin{alertblock}", "\\begin{exampleblock}",
+                "\\begin{equation*}", "\\begin{equation}",
+                "\\begin{align*}", "\\begin{align}",
+                "\\begin{gather*}", "\\begin{gather}",
+                "\\begin{multline*}", "\\begin{multline}",
+                "\\begin{verbatim*}", "\\begin{verbatim}",
+                "\\begin{lstlisting}", "\\begin{minted}",
+                "\\begin{tabular}", "\\begin{figure}",
+                "\\begin{columns}", "\\begin{column}",
+                "\\includegraphics", "\\[", "$$"
             };
             int best = -1;
             foreach (string tok in tokens) {
@@ -746,26 +1500,102 @@ max_print_line = 1000
             return best;
         }
 
-        private static void parse_list_items (string content, Gee.ArrayList<string> items) {
-            int pos = 0;
+        private static int find_next_item_cmd (string content, int start) {
+            int pos = start;
             while (true) {
                 int idx = content.index_of ("\\item", pos);
-                if (idx < 0) break;
-                int item_start = idx + "\\item".length;
-                int p = skip_ws (content, item_start);
-                if (p < content.length && content[p] == '[') {
-                    string opt;
-                    int nx = read_delimited (content, p, '[', ']', out opt);
-                    if (nx >= 0) p = nx;
+                if (idx < 0) return -1;
+                int after = idx + "\\item".length;
+                if (after < content.length && (content[after].isalpha () || content[after] == '@')) {
+                    pos = after;
+                    continue;
                 }
-                int next_item = content.index_of ("\\item", p);
-                string raw = (next_item >= 0)
-                    ? content.substring (p, next_item - p)
-                    : content.substring (p);
-                string clean = raw.strip ();
-                if (clean.length > 0) items.add (clean);
-                if (next_item < 0) break;
-                pos = next_item;
+                return idx;
+            }
+        }
+
+        private static int find_next_list_marker (string content, int start, out int marker_kind) {
+            // marker_kind: 0=item, 1=begin_itemize, 2=begin_enumerate, 3=end_itemize, 4=end_enumerate
+            marker_kind = -1;
+            int best = -1;
+
+            int item_idx = find_next_item_cmd (content, start);
+            if (item_idx >= 0) {
+                best = item_idx;
+                marker_kind = 0;
+            }
+
+            string[] tags = { "\\begin{itemize}", "\\begin{enumerate}", "\\end{itemize}", "\\end{enumerate}" };
+            for (int k = 0; k < tags.length; k++) {
+                int idx = content.index_of (tags[k], start);
+                if (idx >= 0 && (best < 0 || idx < best)) {
+                    best = idx;
+                    marker_kind = k + 1;
+                }
+            }
+            return best;
+        }
+
+        private static void parse_list_items (
+            string content,
+            bool top_is_enum,
+            Gee.ArrayList<BeamerListItem> out_list,
+            Gee.ArrayList<string> legacy_items
+        ) {
+            var is_enum_stack = new Gee.ArrayList<bool> ();
+            var counter_stack = new Gee.ArrayList<int> ();
+            is_enum_stack.add (top_is_enum);
+            counter_stack.add (0);
+
+            int pos = 0;
+            while (pos < content.length) {
+                int kind;
+                int idx = find_next_list_marker (content, pos, out kind);
+                if (idx < 0) break;
+
+                if (kind == 0) {
+                    int p = skip_ws (content, idx + "\\item".length);
+                    if (p < content.length && content[p] == '<') {
+                        string ov;
+                        int nx = read_delimited (content, p, '<', '>', out ov);
+                        if (nx >= 0) p = skip_ws (content, nx);
+                    }
+                    if (p < content.length && content[p] == '[') {
+                        string opt;
+                        int nx = read_delimited (content, p, '[', ']', out opt);
+                        if (nx >= 0) p = skip_ws (content, nx);
+                    }
+                    int next_kind;
+                    int next_idx = find_next_list_marker (content, p, out next_kind);
+                    string raw = (next_idx >= 0) ? content.substring (p, next_idx - p) : content.substring (p);
+                    string clean = raw.strip ();
+                    int lvl = is_enum_stack.size - 1;
+                    bool cur_enum = is_enum_stack[lvl];
+                    int cur_num = counter_stack[lvl] + 1;
+                    counter_stack[lvl] = cur_num;
+                    if (clean.length > 0) {
+                        out_list.add (new BeamerListItem (clean, lvl, cur_enum, cur_num));
+                        legacy_items.add (clean);
+                    }
+                    pos = (next_idx >= 0) ? next_idx : content.length;
+                } else if (kind == 1 || kind == 2) {
+                    is_enum_stack.add (kind == 2);
+                    counter_stack.add (0);
+                    int tag_len = (kind == 1) ? "\\begin{itemize}".length : "\\begin{enumerate}".length;
+                    int p = skip_ws (content, idx + tag_len);
+                    if (p < content.length && content[p] == '[') {
+                        string d; int nx = read_delimited (content, p, '[', ']', out d);
+                        if (nx >= 0) p = nx;
+                    }
+                    pos = p;
+                } else {
+                    if (is_enum_stack.size > 1) {
+                        is_enum_stack.remove_at (is_enum_stack.size - 1);
+                        counter_stack.remove_at (counter_stack.size - 1);
+                    }
+                    int tag_len = (kind == 3) ? "\\end{itemize}".length : "\\end{enumerate}".length;
+                    pos = idx + tag_len;
+                }
             }
         }
 
@@ -829,21 +1659,24 @@ max_print_line = 1000
             double y,
             double max_w,
             Pango.Alignment align,
-            string color_hex
+            string color_hex,
+            bool dry_run = false
         ) {
             var layout = Pango.cairo_create_layout (cr);
             var desc = new Pango.FontDescription ();
             desc.set_family (font_family);
             desc.set_absolute_size (size_pt * Pango.SCALE);
             layout.set_font_description (desc);
-            layout.set_width ((int) (max_w * Pango.SCALE));
+            layout.set_width ((int) (double.max (10.0, max_w) * Pango.SCALE));
             layout.set_wrap (Pango.WrapMode.WORD_CHAR);
             layout.set_alignment (align);
             layout.set_markup (markup, -1);
 
-            set_hex_color (cr, color_hex);
-            cr.move_to (x, y);
-            Pango.cairo_show_layout (cr, layout);
+            if (!dry_run) {
+                set_hex_color (cr, color_hex);
+                cr.move_to (x, y);
+                Pango.cairo_show_layout (cr, layout);
+            }
 
             int pw, ph;
             layout.get_pixel_size (out pw, out ph);
@@ -860,6 +1693,305 @@ max_print_line = 1000
             return null;
         }
 
+        private static string resolve_accent_color (BeamerDoc doc, ThemePreset theme) {
+            string ct = doc.color_theme.down ();
+            switch (ct) {
+                case "crane": return "#D97706";
+                case "beaver": return "#B91C1C";
+                case "dolphin": return "#1D4ED8";
+                case "whale": return "#1E3A8A";
+                case "orchid": return "#7C3AED";
+                case "rose": return "#BE185D";
+                case "seagull": return "#475569";
+                case "spruce": return "#15803D";
+                case "albatross": return "#1E293B";
+                default: return theme.accent;
+            }
+        }
+
+        private static bool is_banded_beamer_theme (string beamer_theme) {
+            switch (beamer_theme.down ()) {
+                case "madrid":
+                case "warsaw":
+                case "copenhagen":
+                case "boadilla":
+                case "annarbor":
+                case "cambridgeus":
+                case "berlin":
+                case "darmstadt":
+                case "dresden":
+                case "frankfurt":
+                case "ilmenau":
+                case "luebeck":
+                case "malmoe":
+                case "szeged":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static void render_elements_in_rect (
+            Cairo.Context cr,
+            Gee.ArrayList<BeamerElement> elems,
+            double x,
+            ref double y,
+            double w,
+            double max_y,
+            ThemePreset theme,
+            string accent_hex,
+            AssetStore assets,
+            double font_scale,
+            ref bool overflowed,
+            bool dry_run = false
+        ) {
+            double body_pt = 20.0 * font_scale;
+            double small_pt = 17.0 * font_scale;
+
+            foreach (var el in elems) {
+                if (y >= max_y) {
+                    overflowed = true;
+                    break;
+                }
+
+                if (el.kind == BeamerElemKind.PARAGRAPH) {
+                    string mk = tex_inline_to_pango (el.text);
+                    if (mk.length > 0) {
+                        double h = draw_pango_text (cr, mk, theme.font_body, body_pt,
+                            x, y, w, Pango.Alignment.LEFT, theme.fg, dry_run);
+                        y += h + 14.0;
+                    }
+                } else if (el.kind == BeamerElemKind.EQUATION) {
+                    string eq = tex_math_to_pango (el.text);
+                    if (eq.length > 0) {
+                        double h = draw_pango_text (cr, eq, theme.font_body, body_pt,
+                            x, y, w, Pango.Alignment.CENTER, accent_hex, dry_run);
+                        y += h + 16.0;
+                    }
+                } else if (el.kind == BeamerElemKind.VERBATIM) {
+                    string code = GLib.Markup.escape_text (el.text);
+                    double pad = 12.0;
+                    double code_h = draw_pango_text (cr, "<tt>" + code + "</tt>", "Monospace", 14.0 * font_scale,
+                        x + pad, y + pad, w - 2.0 * pad, Pango.Alignment.LEFT, theme.fg, true);
+                    double box_h = code_h + 2.0 * pad;
+                    if (!dry_run) {
+                        draw_rounded_rect (cr, x, y, w, box_h, 6.0);
+                        set_hex_color (cr, theme.surface);
+                        cr.fill ();
+                        draw_pango_text (cr, "<tt>" + code + "</tt>", "Monospace", 14.0 * font_scale,
+                            x + pad, y + pad, w - 2.0 * pad, Pango.Alignment.LEFT, theme.fg, false);
+                    }
+                    y += box_h + 12.0;
+                } else if (el.kind == BeamerElemKind.BULLET_LIST || el.kind == BeamerElemKind.ENUM_LIST) {
+                    for (int idx = 0; idx < el.list_items.size; idx++) {
+                        if (y >= max_y) {
+                            overflowed = true;
+                            break;
+                        }
+                        var li = el.list_items[idx];
+                        double indent = 12.0 + (double) li.level * 28.0;
+                        double bullet_w = 34.0;
+                        string prefix = li.is_enum
+                            ? "%d. ".printf (li.index)
+                            : ((li.level % 2 == 0) ? "•  " : "◦  ");
+                        double item_pt = (li.level > 0) ? (body_pt * 0.9) : body_pt;
+                        draw_pango_text (cr, "<b>" + GLib.Markup.escape_text (prefix) + "</b>",
+                            theme.font_body, item_pt, x + indent, y, bullet_w, Pango.Alignment.LEFT, accent_hex, dry_run);
+                        double h = draw_pango_text (cr, tex_inline_to_pango (li.text),
+                            theme.font_body, item_pt, x + indent + bullet_w, y, w - indent - bullet_w,
+                            Pango.Alignment.LEFT, theme.fg, dry_run);
+                        y += h + 10.0;
+                    }
+                    y += 6.0;
+                } else if (el.kind == BeamerElemKind.BLOCK || el.kind == BeamerElemKind.ALERT_BLOCK || el.kind == BeamerElemKind.EXAMPLE_BLOCK) {
+                    string bar_color = (el.kind == BeamerElemKind.ALERT_BLOCK) ? "#E01B24"
+                        : (el.kind == BeamerElemKind.EXAMPLE_BLOCK) ? "#2EC27E"
+                        : accent_hex;
+                    double pad = 16.0;
+                    double header_h = (el.title.length > 0) ? 38.0 : 0.0;
+
+                    double body_y = 0.0;
+                    bool dummy_ov = false;
+                    if (el.children.size > 0) {
+                        render_elements_in_rect (cr, el.children, x + pad, ref body_y, w - 2.0 * pad,
+                            1e6, theme, accent_hex, assets, font_scale * 0.9, ref dummy_ov, true);
+                    } else {
+                        string body_mk = tex_inline_to_pango (el.text);
+                        if (body_mk.length > 0) {
+                            body_y = draw_pango_text (cr, body_mk, theme.font_body, small_pt,
+                                x + pad, 0.0, w - 2.0 * pad, Pango.Alignment.LEFT, theme.fg, true);
+                        }
+                    }
+                    double box_h = header_h + body_y + 2.0 * pad;
+                    if (y + box_h > max_y) {
+                        overflowed = true;
+                    }
+
+                    if (!dry_run) {
+                        draw_rounded_rect (cr, x, y, w, box_h, 8.0);
+                        set_hex_color (cr, theme.surface);
+                        cr.fill ();
+
+                        if (header_h > 0.0) {
+                            draw_rounded_rect (cr, x, y, w, header_h, 8.0);
+                            set_hex_color (cr, bar_color);
+                            cr.fill ();
+                            draw_pango_text (cr, "<b>" + tex_inline_to_pango (el.title) + "</b>",
+                                theme.font_heading, small_pt, x + pad, y + 9.0, w - 2.0 * pad,
+                                Pango.Alignment.LEFT, theme.accent_fg, false);
+                        }
+
+                        double inner_y = y + header_h + pad;
+                        if (el.children.size > 0) {
+                            render_elements_in_rect (cr, el.children, x + pad, ref inner_y, w - 2.0 * pad,
+                                max_y, theme, accent_hex, assets, font_scale * 0.9, ref overflowed, false);
+                        } else {
+                            string body_mk = tex_inline_to_pango (el.text);
+                            if (body_mk.length > 0) {
+                                draw_pango_text (cr, body_mk, theme.font_body, small_pt,
+                                    x + pad, inner_y, w - 2.0 * pad, Pango.Alignment.LEFT, theme.fg, false);
+                            }
+                        }
+                    }
+                    y += box_h + 14.0;
+                } else if (el.kind == BeamerElemKind.COLUMNS) {
+                    int ncols = el.children.size;
+                    if (ncols > 0) {
+                        double gap = 24.0;
+                        double avail_w = w - gap * (double) (ncols - 1);
+                        double total_frac = 0.0;
+                        int unspec = 0;
+                        foreach (var col in el.children) {
+                            if (col.width_frac > 0.0) total_frac += col.width_frac;
+                            else unspec++;
+                        }
+                        double default_frac = (unspec > 0) ? (double.max (0.1, 1.0 - total_frac) / (double) unspec) : 0.0;
+                        double norm = (total_frac + default_frac * unspec) > 1.0 ? (total_frac + default_frac * unspec) : 1.0;
+
+                        double col_x = x;
+                        double max_col_y = y;
+                        foreach (var col in el.children) {
+                            double frac = (col.width_frac > 0.0) ? col.width_frac : default_frac;
+                            double col_w = avail_w * (frac / norm);
+                            double col_y = y;
+                            render_elements_in_rect (cr, col.children, col_x, ref col_y, col_w, max_y,
+                                theme, accent_hex, assets, font_scale, ref overflowed, dry_run);
+                            if (col_y > max_col_y) max_col_y = col_y;
+                            col_x += col_w + gap;
+                        }
+                        y = max_col_y + 12.0;
+                    }
+                } else if (el.kind == BeamerElemKind.TABLE) {
+                    int nrows = el.table_rows.size;
+                    int ncols = 0;
+                    foreach (var row in el.table_rows) {
+                        if (row.size > ncols) ncols = row.size;
+                    }
+                    if (nrows > 0 && ncols > 0) {
+                        double cell_pad = 8.0;
+                        double col_w = w / (double) ncols;
+                        double tbl_pt = small_pt;
+                        for (int r = 0; r < nrows; r++) {
+                            if (y >= max_y) {
+                                overflowed = true;
+                                break;
+                            }
+                            var row = el.table_rows[r];
+                            double row_h = 0.0;
+                            for (int c = 0; c < ncols; c++) {
+                                string cell_txt = (c < row.size) ? tex_inline_to_pango (row[c]) : "";
+                                string mk = (r == 0) ? ("<b>" + cell_txt + "</b>") : cell_txt;
+                                double ch = draw_pango_text (cr, mk, theme.font_body, tbl_pt,
+                                    x + c * col_w + cell_pad, y + cell_pad, col_w - 2.0 * cell_pad,
+                                    Pango.Alignment.LEFT, theme.fg, true);
+                                if (ch > row_h) row_h = ch;
+                            }
+                            double full_row_h = row_h + 2.0 * cell_pad;
+                            if (!dry_run) {
+                                if (r == 0) {
+                                    set_hex_color (cr, accent_hex, 0.14);
+                                    cr.rectangle (x, y, w, full_row_h);
+                                    cr.fill ();
+                                }
+                                set_hex_color (cr, theme.fg_muted, 0.35);
+                                cr.set_line_width (1.0);
+                                cr.rectangle (x, y, w, full_row_h);
+                                cr.stroke ();
+                                for (int c = 1; c < ncols; c++) {
+                                    cr.move_to (x + c * col_w, y);
+                                    cr.line_to (x + c * col_w, y + full_row_h);
+                                    cr.stroke ();
+                                }
+                                for (int c = 0; c < ncols; c++) {
+                                    string cell_txt = (c < row.size) ? tex_inline_to_pango (row[c]) : "";
+                                    string mk = (r == 0) ? ("<b>" + cell_txt + "</b>") : cell_txt;
+                                    draw_pango_text (cr, mk, theme.font_body, tbl_pt,
+                                        x + c * col_w + cell_pad, y + cell_pad, col_w - 2.0 * cell_pad,
+                                        Pango.Alignment.LEFT, theme.fg, false);
+                                }
+                            }
+                            y += full_row_h;
+                        }
+                        y += 12.0;
+                    }
+                } else if (el.kind == BeamerElemKind.IMAGE) {
+                    var asset = find_asset_for_path (assets, el.image_path);
+                    if (asset != null) {
+                        double avail_h = double.max (100.0, max_y - y - 16.0);
+                        if (asset.filename.down ().has_suffix (".pdf") || asset.mime_type == "application/pdf") {
+                            try {
+                                var pdf_doc = new Poppler.Document.from_bytes (asset.data, null);
+                                if (pdf_doc.get_n_pages () > 0) {
+                                    Poppler.Page? page0 = pdf_doc.get_page (0);
+                                    if (page0 != null) {
+                                        double pw, ph;
+                                        page0.get_size (out pw, out ph);
+                                        if (pw > 0.0 && ph > 0.0) {
+                                            double scale = double.min (w / pw, avail_h / ph);
+                                            double dw = pw * scale;
+                                            double dh = ph * scale;
+                                            double dx = x + (w - dw) / 2.0;
+                                            if (!dry_run) {
+                                                cr.save ();
+                                                cr.translate (dx, y);
+                                                cr.scale (scale, scale);
+                                                page0.render (cr);
+                                                cr.restore ();
+                                            }
+                                            y += dh + 14.0;
+                                        }
+                                    }
+                                }
+                            } catch (GLib.Error e) {
+                                // Ignore unreadable PDF asset
+                            }
+                        } else {
+                            try {
+                                var stream = new GLib.MemoryInputStream.from_bytes (asset.data);
+                                var pixbuf = new Gdk.Pixbuf.from_stream (stream);
+                                double scale = double.min (w / pixbuf.width, avail_h / pixbuf.height);
+                                scale = double.min (scale, 1.0);
+                                double dw = pixbuf.width * scale;
+                                double dh = pixbuf.height * scale;
+                                double dx = x + (w - dw) / 2.0;
+                                if (!dry_run) {
+                                    cr.save ();
+                                    cr.translate (dx, y);
+                                    cr.scale (scale, scale);
+                                    Gdk.cairo_set_source_pixbuf (cr, pixbuf, 0, 0);
+                                    cr.paint ();
+                                    cr.restore ();
+                                }
+                                y += dh + 14.0;
+                            } catch (GLib.Error e) {
+                                // Ignore unreadable image
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         private static void render_beamer_frame (
             Cairo.Context cr,
             BeamerDoc doc,
@@ -871,6 +2003,9 @@ max_print_line = 1000
             ThemePreset theme,
             AssetStore assets
         ) {
+            string accent_hex = resolve_accent_color (doc, theme);
+            double font_scale = (doc.font_size_pt > 0) ? ((double) doc.font_size_pt / 11.0).clamp (0.7, 1.8) : 1.0;
+
             // Slide background
             set_hex_color (cr, theme.bg);
             cr.rectangle (0, 0, page_w, page_h);
@@ -880,174 +2015,122 @@ max_print_line = 1000
             double content_w = page_w - 2.0 * margin_x;
 
             if (frame.is_title_page) {
-                // Accent top bar
-                set_hex_color (cr, theme.accent);
+                set_hex_color (cr, accent_hex);
                 cr.rectangle (0, 0, page_w, 12.0);
                 cr.fill ();
 
                 double y = page_h * 0.28;
                 string title_str = doc.title.length > 0 ? doc.title : (frame.title.length > 0 ? frame.title : "Presentation");
                 double th = draw_pango_text (cr, "<b>" + tex_inline_to_pango (title_str) + "</b>",
-                    theme.font_heading, 44.0, margin_x, y, content_w, Pango.Alignment.CENTER, theme.fg);
+                    theme.font_heading, 44.0 * font_scale, margin_x, y, content_w, Pango.Alignment.CENTER, theme.fg);
                 y += th + 16.0;
 
                 if (doc.subtitle.length > 0) {
                     double sh = draw_pango_text (cr, tex_inline_to_pango (doc.subtitle),
-                        theme.font_body, 24.0, margin_x, y, content_w, Pango.Alignment.CENTER, theme.fg_muted);
+                        theme.font_body, 24.0 * font_scale, margin_x, y, content_w, Pango.Alignment.CENTER, theme.fg_muted);
                     y += sh + 28.0;
                 } else {
                     y += 16.0;
                 }
 
-                // Accent divider
-                set_hex_color (cr, theme.accent);
+                set_hex_color (cr, accent_hex);
                 cr.rectangle ((page_w - 140.0) / 2.0, y, 140.0, 4.0);
                 cr.fill ();
                 y += 28.0;
 
                 if (doc.author.length > 0) {
                     double ah = draw_pango_text (cr, tex_inline_to_pango (doc.author),
-                        theme.font_body, 20.0, margin_x, y, content_w, Pango.Alignment.CENTER, theme.fg);
+                        theme.font_body, 20.0 * font_scale, margin_x, y, content_w, Pango.Alignment.CENTER, theme.fg);
                     y += ah + 8.0;
                 }
                 if (doc.institute.length > 0) {
                     double ih = draw_pango_text (cr, tex_inline_to_pango (doc.institute),
-                        theme.font_body, 16.0, margin_x, y, content_w, Pango.Alignment.CENTER, theme.fg_muted);
+                        theme.font_body, 16.0 * font_scale, margin_x, y, content_w, Pango.Alignment.CENTER, theme.fg_muted);
                     y += ih + 8.0;
                 }
                 if (doc.date.length > 0) {
                     draw_pango_text (cr, tex_inline_to_pango (doc.date),
-                        theme.font_body, 15.0, margin_x, y, content_w, Pango.Alignment.CENTER, theme.fg_muted);
+                        theme.font_body, 15.0 * font_scale, margin_x, y, content_w, Pango.Alignment.CENTER, theme.fg_muted);
                 }
                 return;
             }
 
             double cursor_y = 44.0;
+            bool banded = is_banded_beamer_theme (doc.beamer_theme);
             if (!frame.is_plain) {
-                // Header accent stripe
-                set_hex_color (cr, theme.accent);
-                cr.rectangle (0, 0, page_w, 8.0);
+                set_hex_color (cr, accent_hex);
+                cr.rectangle (0, 0, page_w, banded ? 12.0 : 8.0);
                 cr.fill ();
 
                 if (frame.section.length > 0) {
                     double sh = draw_pango_text (cr, tex_inline_to_pango (frame.section).up (),
-                        theme.font_body, 12.0, margin_x, 22.0, content_w, Pango.Alignment.LEFT, theme.accent);
+                        theme.font_body, 12.0, margin_x, 22.0, content_w, Pango.Alignment.LEFT, accent_hex);
                     cursor_y = 22.0 + sh + 8.0;
                 }
             }
 
-            if (frame.title.length > 0) {
-                double th = draw_pango_text (cr, "<b>" + tex_inline_to_pango (frame.title) + "</b>",
-                    theme.font_heading, 32.0, margin_x, cursor_y, content_w, Pango.Alignment.LEFT, theme.fg);
-                cursor_y += th + 6.0;
-            }
-            if (frame.subtitle.length > 0) {
-                double sth = draw_pango_text (cr, tex_inline_to_pango (frame.subtitle),
-                    theme.font_body, 18.0, margin_x, cursor_y, content_w, Pango.Alignment.LEFT, theme.fg_muted);
-                cursor_y += sth + 12.0;
-            }
-
-            if (frame.title.length > 0 || frame.subtitle.length > 0) {
-                set_hex_color (cr, theme.accent, 0.35);
-                cr.rectangle (margin_x, cursor_y, content_w, 2.0);
+            if (banded && (frame.title.length > 0 || frame.subtitle.length > 0)) {
+                double band_y = cursor_y - 10.0;
+                double title_h = (frame.title.length > 0)
+                    ? draw_pango_text (cr, "<b>" + tex_inline_to_pango (frame.title) + "</b>",
+                        theme.font_heading, 30.0, margin_x, cursor_y, content_w, Pango.Alignment.LEFT, theme.accent_fg, true)
+                    : 0.0;
+                double sub_h = (frame.subtitle.length > 0)
+                    ? draw_pango_text (cr, tex_inline_to_pango (frame.subtitle),
+                        theme.font_body, 17.0, margin_x, cursor_y, content_w, Pango.Alignment.LEFT, theme.accent_fg, true)
+                    : 0.0;
+                double band_h = title_h + (sub_h > 0.0 ? sub_h + 6.0 : 0.0) + 20.0;
+                set_hex_color (cr, accent_hex);
+                cr.rectangle (0, band_y, page_w, band_h);
                 cr.fill ();
-                cursor_y += 22.0;
+                if (frame.title.length > 0) {
+                    draw_pango_text (cr, "<b>" + tex_inline_to_pango (frame.title) + "</b>",
+                        theme.font_heading, 30.0, margin_x, cursor_y, content_w, Pango.Alignment.LEFT, theme.accent_fg, false);
+                    cursor_y += title_h + 4.0;
+                }
+                if (frame.subtitle.length > 0) {
+                    draw_pango_text (cr, tex_inline_to_pango (frame.subtitle),
+                        theme.font_body, 17.0, margin_x, cursor_y, content_w, Pango.Alignment.LEFT, theme.accent_fg, false);
+                }
+                cursor_y = band_y + band_h + 18.0;
+            } else {
+                if (frame.title.length > 0) {
+                    double th = draw_pango_text (cr, "<b>" + tex_inline_to_pango (frame.title) + "</b>",
+                        theme.font_heading, 32.0, margin_x, cursor_y, content_w, Pango.Alignment.LEFT, theme.fg);
+                    cursor_y += th + 6.0;
+                }
+                if (frame.subtitle.length > 0) {
+                    double sth = draw_pango_text (cr, tex_inline_to_pango (frame.subtitle),
+                        theme.font_body, 18.0, margin_x, cursor_y, content_w, Pango.Alignment.LEFT, theme.fg_muted);
+                    cursor_y += sth + 12.0;
+                }
+
+                if (frame.title.length > 0 || frame.subtitle.length > 0) {
+                    set_hex_color (cr, accent_hex, 0.35);
+                    cr.rectangle (margin_x, cursor_y, content_w, 2.0);
+                    cr.fill ();
+                    cursor_y += 22.0;
+                }
             }
 
             double max_y = page_h - 60.0;
-            foreach (var el in frame.elements) {
-                if (cursor_y >= max_y) break;
+            bool overflowed = false;
+            render_elements_in_rect (cr, frame.elements, margin_x, ref cursor_y, content_w, max_y,
+                theme, accent_hex, assets, font_scale, ref overflowed, false);
 
-                if (el.kind == BeamerElemKind.PARAGRAPH) {
-                    string mk = tex_inline_to_pango (el.text);
-                    if (mk.length > 0) {
-                        double h = draw_pango_text (cr, mk, theme.font_body, 20.0,
-                            margin_x, cursor_y, content_w, Pango.Alignment.LEFT, theme.fg);
-                        cursor_y += h + 14.0;
-                    }
-                } else if (el.kind == BeamerElemKind.EQUATION) {
-                    string eq = GLib.Markup.escape_text (el.text);
-                    double h = draw_pango_text (cr, "<tt>" + eq + "</tt>", theme.font_body, 20.0,
-                        margin_x, cursor_y, content_w, Pango.Alignment.CENTER, theme.accent);
-                    cursor_y += h + 16.0;
-                } else if (el.kind == BeamerElemKind.BULLET_LIST || el.kind == BeamerElemKind.ENUM_LIST) {
-                    for (int idx = 0; idx < el.items.size && cursor_y < max_y; idx++) {
-                        string prefix = (el.kind == BeamerElemKind.ENUM_LIST)
-                            ? "%d. ".printf (idx + 1)
-                            : "•  ";
-                        draw_pango_text (cr, "<b>" + GLib.Markup.escape_text (prefix) + "</b>",
-                            theme.font_body, 20.0, margin_x + 12.0, cursor_y, 36.0, Pango.Alignment.LEFT, theme.accent);
-                        double h = draw_pango_text (cr, tex_inline_to_pango (el.items[idx]),
-                            theme.font_body, 20.0, margin_x + 48.0, cursor_y, content_w - 48.0, Pango.Alignment.LEFT, theme.fg);
-                        cursor_y += h + 10.0;
-                    }
-                    cursor_y += 6.0;
-                } else if (el.kind == BeamerElemKind.BLOCK || el.kind == BeamerElemKind.ALERT_BLOCK || el.kind == BeamerElemKind.EXAMPLE_BLOCK) {
-                    string bar_color = (el.kind == BeamerElemKind.ALERT_BLOCK) ? "#E01B24"
-                        : (el.kind == BeamerElemKind.EXAMPLE_BLOCK) ? "#2EC27E"
-                        : theme.accent;
-                    double pad = 16.0;
-                    double body_h = 0.0;
-                    string body_mk = tex_inline_to_pango (el.text);
-                    if (body_mk.length > 0) {
-                        var tmp_layout = Pango.cairo_create_layout (cr);
-                        var desc = new Pango.FontDescription ();
-                        desc.set_family (theme.font_body);
-                        desc.set_absolute_size (18.0 * Pango.SCALE);
-                        tmp_layout.set_font_description (desc);
-                        tmp_layout.set_width ((int) ((content_w - 2 * pad) * Pango.SCALE));
-                        tmp_layout.set_wrap (Pango.WrapMode.WORD_CHAR);
-                        tmp_layout.set_markup (body_mk, -1);
-                        int pw, ph;
-                        tmp_layout.get_pixel_size (out pw, out ph);
-                        body_h = (double) ph;
-                    }
-                    double header_h = (el.title.length > 0) ? 38.0 : 0.0;
-                    double box_h = header_h + body_h + 2.0 * pad;
-
-                    draw_rounded_rect (cr, margin_x, cursor_y, content_w, box_h, 8.0);
-                    set_hex_color (cr, theme.surface);
-                    cr.fill ();
-
-                    if (header_h > 0.0) {
-                        draw_rounded_rect (cr, margin_x, cursor_y, content_w, header_h, 8.0);
-                        set_hex_color (cr, bar_color);
-                        cr.fill ();
-                        draw_pango_text (cr, "<b>" + tex_inline_to_pango (el.title) + "</b>",
-                            theme.font_heading, 17.0, margin_x + pad, cursor_y + 9.0, content_w - 2 * pad,
-                            Pango.Alignment.LEFT, theme.accent_fg);
-                    }
-                    if (body_mk.length > 0) {
-                        draw_pango_text (cr, body_mk, theme.font_body, 18.0,
-                            margin_x + pad, cursor_y + header_h + pad, content_w - 2 * pad,
-                            Pango.Alignment.LEFT, theme.fg);
-                    }
-                    cursor_y += box_h + 14.0;
-                } else if (el.kind == BeamerElemKind.IMAGE) {
-                    var asset = find_asset_for_path (assets, el.image_path);
-                    if (asset != null) {
-                        try {
-                            var stream = new GLib.MemoryInputStream.from_bytes (asset.data);
-                            var pixbuf = new Gdk.Pixbuf.from_stream (stream);
-                            double avail_h = double.max (100.0, max_y - cursor_y - 16.0);
-                            double scale = double.min (content_w / pixbuf.width, avail_h / pixbuf.height);
-                            scale = double.min (scale, 1.0);
-                            double dw = pixbuf.width * scale;
-                            double dh = pixbuf.height * scale;
-                            double dx = margin_x + (content_w - dw) / 2.0;
-
-                            cr.save ();
-                            cr.translate (dx, cursor_y);
-                            cr.scale (scale, scale);
-                            Gdk.cairo_set_source_pixbuf (cr, pixbuf, 0, 0);
-                            cr.paint ();
-                            cr.restore ();
-                            cursor_y += dh + 14.0;
-                        } catch (GLib.Error e) {
-                            // Ignore unreadable image
-                        }
-                    }
-                }
+            if (overflowed) {
+                double bw = 136.0;
+                double bh = 22.0;
+                double bx = page_w - margin_x - bw;
+                double by = page_h - 60.0;
+                draw_rounded_rect (cr, bx, by, bw, bh, 11.0);
+                set_hex_color (cr, "#F59E0B", 0.18);
+                cr.fill_preserve ();
+                set_hex_color (cr, "#D97706", 0.65);
+                cr.set_line_width (1.0);
+                cr.stroke ();
+                draw_pango_text (cr, "<b>Content overflow</b>", theme.font_body, 11.0,
+                    bx, by + 4.0, bw, Pango.Alignment.CENTER, "#B45309");
             }
 
             if (!frame.is_plain) {

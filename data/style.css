@@ -241,7 +241,16 @@ button.belfalas-accent-dot.accent-slate { background-color: #6f8396; }
   color: var(--view-fg-color);
 }
 
+.belfalas-presenter-clock.overtime {
+  color: #e01b24;
+}
+
+progressbar.overtime trough > progress {
+  background-color: #e01b24;
+}
+
 /* Respect reduced motion preference */
 .reduced-motion * {
   transition-duration: 0ms;
+  animation-duration: 0ms;
 }

@@ -3,6 +3,7 @@
 
 using Belfalas.Models;
 using Belfalas.Services;
+using Belfalas.Engines.Canvas;
 
 namespace Belfalas.Widgets {
 
@@ -267,33 +268,13 @@ namespace Belfalas.Widgets {
         }
 
         private void draw_slide_thumbnail (Cairo.Context cr, int w, int h, SlideModel slide, AspectRatio ar) {
-            var grad = Gradient.parse (slide.background_color);
-            if (grad != null && grad.stops.size >= 2) {
-                double rad = (grad.angle_deg - 90.0) * Math.PI / 180.0;
-                double cx = w / 2.0;
-                double cy = h / 2.0;
-                double dx = Math.cos (rad) * w * 0.5;
-                double dy = Math.sin (rad) * h * 0.5;
-                var pat = new Cairo.Pattern.linear (cx - dx, cy - dy, cx + dx, cy + dy);
-                foreach (var stop in grad.stops) {
-                    Gdk.RGBA c;
-                    if (!Utils.parse_rgba (stop.color, out c)) c = { 0.2f, 0.2f, 0.2f, 1.0f };
-                    pat.add_color_stop_rgba (stop.offset, c.red, c.green, c.blue, c.alpha);
-                }
-                cr.set_source (pat);
-            } else {
-                Gdk.RGBA bg;
-                if (!Utils.parse_rgba (slide.background_color, out bg)) {
-                    bg = { 0.2f, 0.22f, 0.25f, 1.0f };
-                }
-                Gdk.cairo_set_source_rgba (cr, bg);
-            }
-            cr.rectangle (0, 0, w, h);
-            cr.fill ();
+            CanvasRenderer.draw_background (cr, slide, 0.0, 0.0, (double) w, (double) h);
 
             double vw = ar.virtual_width ();
             double vh = ar.virtual_height ();
             double min_x = ar.min_x ();
+            double scale = Math.fmin ((double) w / vw, (double) h / vh);
+            AssetStore? assets = (presentation != null) ? presentation.assets : null;
 
             foreach (var item in slide.items) {
                 double ix = ((item.x - min_x) / vw) * w;
@@ -302,12 +283,7 @@ namespace Belfalas.Widgets {
                 double ih = Math.fmax (2.0, (item.height / vh) * h);
 
                 if (item.item_type == CanvasItemType.SHAPE) {
-                    Gdk.RGBA sc;
-                    if (Utils.parse_rgba (item.background_color, out sc)) {
-                        Gdk.cairo_set_source_rgba (cr, sc);
-                        cr.rectangle (ix, iy, iw, ih);
-                        cr.fill ();
-                    }
+                    CanvasRenderer.draw_shape_item (cr, item, ix, iy, iw, ih, scale);
                 } else if (item.item_type == CanvasItemType.TEXT) {
                     Gdk.RGBA tc;
                     if (!Utils.parse_rgba (item.color, out tc)) tc = { 1.0f, 1.0f, 1.0f, 0.7f };
@@ -316,9 +292,16 @@ namespace Belfalas.Widgets {
                     cr.rectangle (ix, iy, iw, Math.fmax (2.0, ih * 0.25));
                     cr.fill ();
                 } else if (item.item_type == CanvasItemType.IMAGE) {
-                    cr.set_source_rgba (0.5, 0.55, 0.6, 0.5);
-                    cr.rectangle (ix, iy, iw, ih);
-                    cr.fill ();
+                    AssetEntry? entry = (assets != null && item.asset_id.length > 0)
+                        ? (assets.get_by_id (item.asset_id) ?? assets.get_by_filename (item.asset_id))
+                        : null;
+                    if (entry != null) {
+                        CanvasRenderer.draw_image_item (cr, item, assets, ix, iy, iw, ih, scale);
+                    } else {
+                        cr.set_source_rgba (0.5, 0.55, 0.6, 0.5);
+                        cr.rectangle (ix, iy, iw, ih);
+                        cr.fill ();
+                    }
                 }
             }
         }

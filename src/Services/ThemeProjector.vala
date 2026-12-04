@@ -146,35 +146,35 @@ namespace Belfalas.Services {
             }
 
             return """%% Managed by Belfalas — do not edit manually
-\\usepackage[T1]{fontenc}
+\usepackage[T1]{fontenc}
 %s
-\\usepackage{xcolor}
-\\definecolor{belfalasBg}{HTML}{%s}
-\\definecolor{belfalasSurface}{HTML}{%s}
-\\definecolor{belfalasFg}{HTML}{%s}
-\\definecolor{belfalasMuted}{HTML}{%s}
-\\definecolor{belfalasAccent}{HTML}{%s}
-\\definecolor{belfalasAccentFg}{HTML}{%s}
+\usepackage{xcolor}
+\definecolor{belfalasBg}{HTML}{%s}
+\definecolor{belfalasSurface}{HTML}{%s}
+\definecolor{belfalasFg}{HTML}{%s}
+\definecolor{belfalasMuted}{HTML}{%s}
+\definecolor{belfalasAccent}{HTML}{%s}
+\definecolor{belfalasAccentFg}{HTML}{%s}
 
-\\setbeamercolor{background canvas}{bg=belfalasBg}
-\\setbeamercolor{normal text}{fg=belfalasFg,bg=belfalasBg}
-\\setbeamercolor{structure}{fg=belfalasAccent}
-\\setbeamercolor{title}{fg=belfalasFg}
-\\setbeamercolor{subtitle}{fg=belfalasMuted}
-\\setbeamercolor{author}{fg=belfalasMuted}
-\\setbeamercolor{date}{fg=belfalasMuted}
-\\setbeamercolor{frametitle}{fg=belfalasFg,bg=belfalasBg}
-\\setbeamercolor{block title}{fg=belfalasAccentFg,bg=belfalasAccent}
-\\setbeamercolor{block body}{fg=belfalasFg,bg=belfalasSurface}
-\\setbeamercolor{itemize item}{fg=belfalasAccent}
-\\setbeamercolor{enumerate item}{fg=belfalasAccent}
+\setbeamercolor{background canvas}{bg=belfalasBg}
+\setbeamercolor{normal text}{fg=belfalasFg,bg=belfalasBg}
+\setbeamercolor{structure}{fg=belfalasAccent}
+\setbeamercolor{title}{fg=belfalasFg}
+\setbeamercolor{subtitle}{fg=belfalasMuted}
+\setbeamercolor{author}{fg=belfalasMuted}
+\setbeamercolor{date}{fg=belfalasMuted}
+\setbeamercolor{frametitle}{fg=belfalasFg,bg=belfalasBg}
+\setbeamercolor{block title}{fg=belfalasAccentFg,bg=belfalasAccent}
+\setbeamercolor{block body}{fg=belfalasFg,bg=belfalasSurface}
+\setbeamercolor{itemize item}{fg=belfalasAccent}
+\setbeamercolor{enumerate item}{fg=belfalasAccent}
 
-\\setbeamertemplate{navigation symbols}{}
-\\setbeamertemplate{frametitle}{%
-  \\vspace*{0.4em}%
-  {\\Large\\bfseries\\insertframetitle\\par}%
-  \\vspace*{0.15em}%
-  {\\color{belfalasAccent}\\rule{2.5em}{1.5pt}\\par}%
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{frametitle}{%
+  \vspace*{0.4em}%
+  {\Large\bfseries\insertframetitle\par}%
+  \vspace*{0.15em}%
+  {\color{belfalasAccent}\rule{2.5em}{1.5pt}\par}%
 }
 """.printf (font_pkg, bg_hex, surface_hex, fg_hex, muted_hex, accent_hex, accent_fg_hex);
         }

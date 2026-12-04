@@ -179,6 +179,7 @@ namespace Belfalas.Services {
         }
 
         public signal void config_changed ();
+        public signal void deck_content_updated (Presentation pres);
 
         public static ElrondAiService get_default () {
             if (_instance == null) {
@@ -570,6 +571,43 @@ namespace Belfalas.Services {
             return gen.to_data (null);
         }
 
+        private static string? safe_get_string_member (Json.Object obj, string member) {
+            if (!obj.has_member (member) || obj.get_null_member (member)) return null;
+            var node = obj.get_member (member);
+            if (node == null || node.get_node_type () != Json.NodeType.VALUE) return null;
+            return node.get_string ();
+        }
+
+        private static Json.Object? safe_get_object_member (Json.Object obj, string member) {
+            if (!obj.has_member (member) || obj.get_null_member (member)) return null;
+            var node = obj.get_member (member);
+            if (node == null || node.get_node_type () != Json.NodeType.OBJECT) return null;
+            return node.get_object ();
+        }
+
+        private static Json.Array? safe_get_array_member (Json.Object obj, string member) {
+            if (!obj.has_member (member) || obj.get_null_member (member)) return null;
+            var node = obj.get_member (member);
+            if (node == null || node.get_node_type () != Json.NodeType.ARRAY) return null;
+            return node.get_array ();
+        }
+
+        private static string extract_error_node (Json.Object obj) {
+            var err_obj = safe_get_object_member (obj, "error");
+            if (err_obj != null) {
+                return extract_error_message (err_obj);
+            }
+            string? err_str = safe_get_string_member (obj, "error");
+            if (err_str != null && err_str.strip ().length > 0) {
+                return err_str.strip ();
+            }
+            string? msg_str = safe_get_string_member (obj, "message");
+            if (msg_str != null && msg_str.strip ().length > 0) {
+                return msg_str.strip ();
+            }
+            return "Unknown API error";
+        }
+
         public static string parse_openai_response (string response_str) throws GLib.Error {
             var parser = new Json.Parser ();
             parser.load_from_data (response_str, -1);
@@ -578,24 +616,24 @@ namespace Belfalas.Services {
                 throw new GLib.IOError.INVALID_DATA ("OpenAI response is not a JSON object.");
             }
             var obj = root.get_object ();
-            if (!obj.has_member ("choices")) {
-                if (obj.has_member ("error")) {
-                    throw new GLib.IOError.FAILED (extract_error_message (obj.get_object_member ("error")));
+            var choices = safe_get_array_member (obj, "choices");
+            if (choices == null) {
+                if (obj.has_member ("error") && !obj.get_null_member ("error")) {
+                    throw new GLib.IOError.FAILED (extract_error_node (obj));
                 }
                 throw new GLib.IOError.INVALID_DATA ("No 'choices' array in OpenAI response.");
             }
-            var choices = obj.get_array_member ("choices");
             if (choices.get_length () == 0) return "";
-            var first = choices.get_object_element (0);
-            if (first.has_member ("message")) {
-                var msg_obj = first.get_object_member ("message");
-                if (msg_obj.has_member ("content") && !msg_obj.get_null_member ("content")) {
-                    return msg_obj.get_string_member ("content") ?? "";
-                }
-            } else if (first.has_member ("text") && !first.get_null_member ("text")) {
-                return first.get_string_member ("text") ?? "";
+            var first_node = choices.get_element (0);
+            if (first_node == null || first_node.get_node_type () != Json.NodeType.OBJECT) {
+                throw new GLib.IOError.INVALID_DATA ("Invalid choice entry in OpenAI response.");
             }
-            return "";
+            var first = first_node.get_object ();
+            var msg_obj = safe_get_object_member (first, "message");
+            if (msg_obj != null) {
+                return safe_get_string_member (msg_obj, "content") ?? "";
+            }
+            return safe_get_string_member (first, "text") ?? "";
         }
 
         public static string parse_anthropic_response (string response_str) throws GLib.Error {
@@ -606,19 +644,22 @@ namespace Belfalas.Services {
                 throw new GLib.IOError.INVALID_DATA ("Anthropic response is not a JSON object.");
             }
             var obj = root.get_object ();
-            if (!obj.has_member ("content")) {
-                if (obj.has_member ("error")) {
-                    throw new GLib.IOError.FAILED (extract_error_message (obj.get_object_member ("error")));
+            var content = safe_get_array_member (obj, "content");
+            if (content == null) {
+                if (obj.has_member ("error") && !obj.get_null_member ("error")) {
+                    throw new GLib.IOError.FAILED (extract_error_node (obj));
                 }
                 throw new GLib.IOError.INVALID_DATA ("No 'content' array in Anthropic response.");
             }
-            var content = obj.get_array_member ("content");
             var sb = new GLib.StringBuilder ();
             for (uint i = 0; i < content.get_length (); i++) {
-                var block = content.get_object_element (i);
-                string t = block.has_member ("type") ? block.get_string_member ("type") : "";
-                if (t == "text" && block.has_member ("text") && !block.get_null_member ("text")) {
-                    sb.append (block.get_string_member ("text"));
+                var elem = content.get_element (i);
+                if (elem == null || elem.get_node_type () != Json.NodeType.OBJECT) continue;
+                var block = elem.get_object ();
+                string t = safe_get_string_member (block, "type") ?? "";
+                if (t == "text") {
+                    string? txt = safe_get_string_member (block, "text");
+                    if (txt != null) sb.append (txt);
                 }
             }
             return sb.str;
@@ -632,34 +673,55 @@ namespace Belfalas.Services {
                 throw new GLib.IOError.INVALID_DATA ("Gemini response is not a JSON object.");
             }
             var obj = root.get_object ();
-            if (!obj.has_member ("candidates")) {
-                if (obj.has_member ("error")) {
-                    throw new GLib.IOError.FAILED (extract_error_message (obj.get_object_member ("error")));
+            var candidates = safe_get_array_member (obj, "candidates");
+            if (candidates == null) {
+                if (obj.has_member ("error") && !obj.get_null_member ("error")) {
+                    throw new GLib.IOError.FAILED (extract_error_node (obj));
                 }
                 throw new GLib.IOError.INVALID_DATA ("No 'candidates' array in Gemini response.");
             }
-            var candidates = obj.get_array_member ("candidates");
             if (candidates.get_length () == 0) return "";
-            var first = candidates.get_object_element (0);
-            if (!first.has_member ("content")) return "";
-            var content = first.get_object_member ("content");
-            if (!content.has_member ("parts")) return "";
-            var parts = content.get_array_member ("parts");
+            var first_node = candidates.get_element (0);
+            if (first_node == null || first_node.get_node_type () != Json.NodeType.OBJECT) return "";
+            var first = first_node.get_object ();
+            var content = safe_get_object_member (first, "content");
+            if (content == null) return "";
+            var parts = safe_get_array_member (content, "parts");
+            if (parts == null) return "";
             var sb = new GLib.StringBuilder ();
             for (uint i = 0; i < parts.get_length (); i++) {
-                var part = parts.get_object_element (i);
-                if (part.has_member ("text") && !part.get_null_member ("text")) {
-                    sb.append (part.get_string_member ("text"));
-                }
+                var elem = parts.get_element (i);
+                if (elem == null || elem.get_node_type () != Json.NodeType.OBJECT) continue;
+                var part = elem.get_object ();
+                string? txt = safe_get_string_member (part, "text");
+                if (txt != null) sb.append (txt);
             }
             return sb.str;
         }
 
         private static string extract_error_message (Json.Object err_obj) {
-            if (err_obj.has_member ("message") && !err_obj.get_null_member ("message")) {
-                return err_obj.get_string_member ("message") ?? "Unknown API error";
+            string? msg = safe_get_string_member (err_obj, "message");
+            if (msg != null && msg.strip ().length > 0) {
+                return msg.strip ();
             }
             return "Unknown API error";
+        }
+
+        private static string sanitize_plain_error_body (string body) {
+            string s = body.strip ();
+            if (s.length == 0) return "";
+            try {
+                var tag_re = new GLib.Regex ("<[^>]+>");
+                s = tag_re.replace (s, -1, 0, " ");
+                var ws_re = new GLib.Regex ("\\s+");
+                s = ws_re.replace (s, -1, 0, " ").strip ();
+            } catch (GLib.RegexError e) {
+                // ignore
+            }
+            if (s.length > 240) {
+                s = s.substring (0, 240).strip () + "…";
+            }
+            return s;
         }
 
         private static string parse_error_response (
@@ -675,21 +737,20 @@ namespace Belfalas.Services {
                 var root = parser.get_root ();
                 if (root != null && root.get_node_type () == Json.NodeType.OBJECT) {
                     var obj = root.get_object ();
-                    if (obj.has_member ("error")) {
-                        var err_node = obj.get_member ("error");
-                        if (err_node.get_node_type () == Json.NodeType.OBJECT) {
-                            detail = extract_error_message (err_node.get_object ());
-                        } else if (err_node.get_node_type () == Json.NodeType.VALUE) {
-                            detail = err_node.get_string () ?? "";
-                        }
-                    } else if (obj.has_member ("message") && !obj.get_null_member ("message")) {
-                        detail = obj.get_string_member ("message") ?? "";
+                    if (obj.has_member ("error") && !obj.get_null_member ("error")) {
+                        detail = extract_error_node (obj);
+                    } else {
+                        detail = safe_get_string_member (obj, "message")
+                            ?? safe_get_string_member (obj, "detail")
+                            ?? "";
                     }
                 }
             } catch (GLib.Error e) {
-                if (body.strip ().length > 0 && body.length < 200) {
-                    detail = body.strip ();
-                }
+                detail = sanitize_plain_error_body (body);
+            }
+
+            if (detail.strip ().length == 0) {
+                detail = sanitize_plain_error_body (body);
             }
 
             if (detail.length > 0) {
@@ -770,6 +831,25 @@ namespace Belfalas.Services {
             return sb.str;
         }
 
+        private static Gee.ArrayList<string> extract_beamer_frames (string tex, out Gee.ArrayList<int> starts, out Gee.ArrayList<int> ends) {
+            var frames = new Gee.ArrayList<string> ();
+            starts = new Gee.ArrayList<int> ();
+            ends = new Gee.ArrayList<int> ();
+            int pos = 0;
+            while (pos < tex.length) {
+                int s = tex.index_of ("\\begin{frame}", pos);
+                if (s < 0) break;
+                int e = tex.index_of ("\\end{frame}", s);
+                if (e < 0) break;
+                int end_pos = e + "\\end{frame}".length;
+                starts.add (s);
+                ends.add (end_pos);
+                frames.add (tex.substring (s, end_pos - s));
+                pos = end_pos;
+            }
+            return frames;
+        }
+
         private static string extract_slide_context (Presentation pres, SlideModel? slide) {
             var sb = new GLib.StringBuilder ();
             if (pres.engine == EngineKind.CANVAS && slide != null) {
@@ -782,22 +862,47 @@ namespace Belfalas.Services {
             } else if (pres.engine == EngineKind.WEB_MARKDOWN && pres.web_deck != null) {
                 string md = pres.web_deck.markdown_source.strip ();
                 if (md.length > 0) {
-                    sb.append (md.length > 1500 ? md.substring (0, 1500) : md);
+                    var slides = MarkdownRenderer.split_slides (md);
+                    if (slides.size > 0) {
+                        int idx = pres.current_slide_index.clamp (0, slides.size - 1);
+                        string active_slide = slides[idx].strip ();
+                        sb.append (active_slide.length > 1500 ? active_slide.substring (0, 1500) : active_slide);
+                    }
                 }
             } else if (pres.engine == EngineKind.LATEX_BEAMER && pres.beamer_deck != null) {
                 string tex = pres.beamer_deck.tex_source.strip ();
                 if (tex.length > 0) {
-                    sb.append (tex.length > 1500 ? tex.substring (0, 1500) : tex);
+                    Gee.ArrayList<int> starts;
+                    Gee.ArrayList<int> ends;
+                    var frames = extract_beamer_frames (tex, out starts, out ends);
+                    if (frames.size > 0) {
+                        int idx = pres.preview_slide_index.clamp (0, frames.size - 1);
+                        string active_frame = frames[idx].strip ();
+                        sb.append (active_frame.length > 1500 ? active_frame.substring (0, 1500) : active_frame);
+                    } else {
+                        sb.append (tex.length > 1500 ? tex.substring (0, 1500) : tex);
+                    }
                 }
             }
             return sb.str.strip ();
+        }
+
+        private static string join_web_slides (Gee.ArrayList<string> slides) {
+            var sb = new StringBuilder ();
+            for (int i = 0; i < slides.size; i++) {
+                if (i > 0) sb.append ("\n\n---\n\n");
+                sb.append (slides[i].strip ());
+            }
+            sb.append ("\n");
+            return sb.str;
         }
 
         public static void apply_ai_response_to_presentation (
             Presentation pres,
             SlideModel? slide,
             string response,
-            HistoryManager? history = null
+            HistoryManager? history = null,
+            bool replace_active = false
         ) {
             string clean = response.strip ();
             if (clean.length == 0) return;
@@ -811,6 +916,22 @@ namespace Belfalas.Services {
                 if (target == null) {
                     target = new SlideModel ();
                     pres.slides.add (target);
+                }
+
+                if (replace_active) {
+                    var to_remove = new Gee.ArrayList<CanvasItemModel> ();
+                    foreach (var existing_item in target.items) {
+                        if (existing_item.item_type == CanvasItemType.TEXT) {
+                            to_remove.add (existing_item);
+                        }
+                    }
+                    foreach (var rem in to_remove) {
+                        if (history != null) {
+                            history.push_and_execute (new RemoveItemCommand (target, rem));
+                        } else {
+                            target.items.remove (rem);
+                        }
+                    }
                 }
 
                 var theme = ThemePreset.get_by_id (pres.theme_id);
@@ -832,27 +953,57 @@ namespace Belfalas.Services {
                 pres.dirty = true;
             } else if (pres.engine == EngineKind.WEB_MARKDOWN && pres.web_deck != null) {
                 string existing = pres.web_deck.markdown_source.strip ();
-                if (existing.length > 0) {
+                if (replace_active && existing.length > 0) {
+                    var slides = MarkdownRenderer.split_slides (existing);
+                    if (slides.size > 0) {
+                        int idx = pres.current_slide_index.clamp (0, slides.size - 1);
+                        slides[idx] = clean;
+                        pres.web_deck.markdown_source = join_web_slides (slides);
+                    } else {
+                        pres.web_deck.markdown_source = clean + "\n";
+                    }
+                } else if (existing.length > 0) {
                     pres.web_deck.markdown_source = existing + "\n\n---\n\n" + clean + "\n";
                 } else {
                     pres.web_deck.markdown_source = clean + "\n";
                 }
                 pres.dirty = true;
+                if (_instance != null) {
+                    _instance.deck_content_updated (pres);
+                }
             } else if (pres.engine == EngineKind.LATEX_BEAMER && pres.beamer_deck != null) {
                 string frame_block = clean;
                 if (!frame_block.contains ("\\begin{frame}")) {
                     frame_block = "\\begin{frame}{AI Draft}\n" + frame_block + "\n\\end{frame}";
                 }
                 string tex = pres.beamer_deck.tex_source;
-                int end_doc_idx = tex.last_index_of ("\\end{document}");
-                if (end_doc_idx >= 0) {
-                    string before = tex.substring (0, end_doc_idx).chomp ();
-                    string after = tex.substring (end_doc_idx);
-                    pres.beamer_deck.tex_source = before + "\n\n" + frame_block + "\n\n" + after;
-                } else {
-                    pres.beamer_deck.tex_source = tex.chomp () + "\n\n" + frame_block + "\n";
+                bool replaced = false;
+                if (replace_active) {
+                    Gee.ArrayList<int> starts;
+                    Gee.ArrayList<int> ends;
+                    var frames = extract_beamer_frames (tex, out starts, out ends);
+                    if (frames.size > 0) {
+                        int idx = pres.preview_slide_index.clamp (0, frames.size - 1);
+                        string before = tex.substring (0, starts[idx]);
+                        string after = tex.substring (ends[idx]);
+                        pres.beamer_deck.tex_source = before + frame_block + after;
+                        replaced = true;
+                    }
+                }
+                if (!replaced) {
+                    int end_doc_idx = tex.last_index_of ("\\end{document}");
+                    if (end_doc_idx >= 0) {
+                        string before = tex.substring (0, end_doc_idx).chomp ();
+                        string after = tex.substring (end_doc_idx);
+                        pres.beamer_deck.tex_source = before + "\n\n" + frame_block + "\n\n" + after;
+                    } else {
+                        pres.beamer_deck.tex_source = tex.chomp () + "\n\n" + frame_block + "\n";
+                    }
                 }
                 pres.dirty = true;
+                if (_instance != null) {
+                    _instance.deck_content_updated (pres);
+                }
             }
         }
 
@@ -874,9 +1025,39 @@ namespace Belfalas.Services {
                     target.notes = clean;
                     pres.dirty = true;
                 }
+            } else if (pres.engine == EngineKind.WEB_MARKDOWN && pres.web_deck != null) {
+                string safe_notes = clean.replace ("-->", "-- >");
+                string note_comment = "<!-- notes: " + safe_notes + " -->";
+                string existing = pres.web_deck.markdown_source.strip ();
+                if (existing.length == 0) {
+                    pres.web_deck.markdown_source = note_comment + "\n";
+                } else {
+                    var slides = MarkdownRenderer.split_slides (existing);
+                    int idx = pres.current_slide_index.clamp (0, slides.size - 1);
+                    string target_slide = slides[idx];
+                    try {
+                        var notes_re = new GLib.Regex ("<!--\\s*notes:\\s*[\\s\\S]*?-->", GLib.RegexCompileFlags.CASELESS);
+                        if (notes_re.match (target_slide)) {
+                            target_slide = notes_re.replace (target_slide, -1, 0, note_comment);
+                        } else {
+                            target_slide = target_slide.strip () + "\n\n" + note_comment;
+                        }
+                    } catch (GLib.RegexError e) {
+                        target_slide = target_slide.strip () + "\n\n" + note_comment;
+                    }
+                    slides[idx] = target_slide;
+                    pres.web_deck.markdown_source = join_web_slides (slides);
+                }
+                pres.dirty = true;
+                if (_instance != null) {
+                    _instance.deck_content_updated (pres);
+                }
             } else if (pres.engine == EngineKind.LATEX_BEAMER && pres.beamer_deck != null) {
                 pres.beamer_deck.per_page_notes[pres.preview_slide_index] = clean;
                 pres.dirty = true;
+                if (_instance != null) {
+                    _instance.deck_content_updated (pres);
+                }
             }
         }
     }

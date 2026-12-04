@@ -12,6 +12,7 @@ namespace Belfalas {
         public signal void slide_selection_changed (int index);
         public signal void export_requested (Presentation pres);
         public signal void present_requested (Presentation pres);
+        public signal void present_from_beginning_requested (Presentation pres);
         public signal void web_theme_update_requested ();
         public signal void beamer_compile_requested ();
         public signal void editor_settings_changed ();
@@ -130,6 +131,16 @@ namespace Belfalas {
             });
             add_action (present_act);
 
+            var present_start_act = new GLib.SimpleAction ("present-from-beginning", null);
+            present_start_act.activate.connect (() => {
+                if (presentation != null) present_from_beginning_requested (presentation);
+            });
+            add_action (present_start_act);
+
+            var import_figs_act = new GLib.SimpleAction ("import-figures", null);
+            import_figs_act.activate.connect (() => prompt_import_figures ());
+            add_action (import_figs_act);
+
             var elrond_act = new GLib.SimpleAction ("elrond-ai", null);
             elrond_act.activate.connect (() => show_elrond_assistant ());
             add_action (elrond_act);
@@ -143,6 +154,7 @@ namespace Belfalas {
                 app.set_accels_for_action ("win.undo", { "<Control>z" });
                 app.set_accels_for_action ("win.redo", { "<Control><Shift>z", "<Control>y" });
                 app.set_accels_for_action ("win.present", { "F5" });
+                app.set_accels_for_action ("win.present-from-beginning", { "<Shift>F5" });
                 app.set_accels_for_action ("win.elrond-ai", { "<Control>i" });
             }
         }
@@ -182,6 +194,7 @@ namespace Belfalas {
             var file_sec = new GLib.Menu ();
             file_sec.append ("New Presentation…", "win.new");
             file_sec.append ("Open…", "win.open");
+            file_sec.append ("Import Figures as Slides…", "win.import-figures");
             file_sec.append ("Save", "win.save");
             file_sec.append ("Save As…", "win.save-as");
             file_sec.append ("Export…", "win.export");
@@ -311,6 +324,9 @@ namespace Belfalas {
                     presentation.current_slide_index >= 0 &&
                     presentation.current_slide_index < presentation.slides.size) {
                     presentation.slides[presentation.current_slide_index].notes = txt;
+                    mark_dirty ();
+                } else if (presentation.engine == EngineKind.WEB_MARKDOWN && presentation.web_deck != null) {
+                    update_web_slide_notes (presentation.web_deck, presentation.current_slide_index, txt);
                     mark_dirty ();
                 } else if (presentation.engine == EngineKind.LATEX_BEAMER && presentation.beamer_deck != null) {
                     presentation.beamer_deck.per_page_notes[presentation.preview_slide_index] = txt;
@@ -493,7 +509,36 @@ namespace Belfalas {
         }
 
         public void select_slide (int index) {
-            if (presentation == null || presentation.slides.size == 0) {
+            if (presentation == null) {
+                inspector_panel.set_context (null, null, null);
+                notes_bar.set_notes ("");
+                return;
+            }
+            if (presentation.engine == EngineKind.WEB_MARKDOWN && presentation.web_deck != null) {
+                var web_slides = MarkdownRenderer.split_slides (presentation.web_deck.markdown_source);
+                int clamped_w = (web_slides.size > 0) ? index.clamp (0, web_slides.size - 1) : 0;
+                presentation.current_slide_index = clamped_w;
+                string note = (clamped_w < web_slides.size)
+                    ? MarkdownRenderer.render_slide (web_slides[clamped_w], presentation.assets).notes
+                    : "";
+                inspector_panel.set_context (presentation, null, null);
+                notes_bar.set_notes (note);
+                slide_selection_changed (clamped_w);
+                return;
+            }
+            if (presentation.engine == EngineKind.LATEX_BEAMER && presentation.beamer_deck != null) {
+                int clamped_b = int.max (0, index);
+                presentation.current_slide_index = clamped_b;
+                presentation.preview_slide_index = clamped_b;
+                string note = presentation.beamer_deck.per_page_notes.has_key (clamped_b)
+                    ? presentation.beamer_deck.per_page_notes[clamped_b]
+                    : "";
+                inspector_panel.set_context (presentation, null, null);
+                notes_bar.set_notes (note);
+                slide_selection_changed (clamped_b);
+                return;
+            }
+            if (presentation.slides.size == 0) {
                 inspector_panel.set_context (presentation, null, null);
                 notes_bar.set_notes ("");
                 return;
@@ -623,13 +668,17 @@ namespace Belfalas {
             }
 
             var filter = new Gtk.FileFilter ();
-            filter.name = "All Supported Presentations (*.belfalas, *.spice, *.odp, *.pptx, *.ppt, *.key)";
+            filter.name = "All Supported Presentations (*.belfalas, *.spice, *.odp, *.pptx, *.ppt, *.key, *.qmd, *.md, *.tex)";
             filter.add_pattern ("*.belfalas");
             filter.add_pattern ("*.spice");
             filter.add_pattern ("*.odp");
             filter.add_pattern ("*.pptx");
             filter.add_pattern ("*.ppt");
             filter.add_pattern ("*.key");
+            filter.add_pattern ("*.qmd");
+            filter.add_pattern ("*.rmd");
+            filter.add_pattern ("*.md");
+            filter.add_pattern ("*.tex");
 
             var filters = new GLib.ListStore (typeof (Gtk.FileFilter));
             filters.append (filter);
@@ -641,6 +690,114 @@ namespace Belfalas {
                     if (file != null) {
                         open_file (file);
                     }
+                } catch (GLib.Error e) {
+                    // Cancelled by user
+                }
+            });
+        }
+
+        public void prompt_import_figures () {
+            var dialog = new Gtk.FileDialog ();
+            dialog.title = "Import Figures as Slides (PNG, SVG, JPEG, WebP)";
+            string wf = Belfalas.Services.Settings.get_default ().working_folder;
+            if (wf != "") {
+                dialog.initial_folder = GLib.File.new_for_uri (wf);
+            }
+
+            var filter = new Gtk.FileFilter ();
+            filter.name = "Images (PNG, SVG, JPEG, WebP)";
+            filter.add_mime_type ("image/png");
+            filter.add_mime_type ("image/svg+xml");
+            filter.add_mime_type ("image/jpeg");
+            filter.add_mime_type ("image/webp");
+            filter.add_pattern ("*.png");
+            filter.add_pattern ("*.svg");
+            filter.add_pattern ("*.jpg");
+            filter.add_pattern ("*.jpeg");
+            filter.add_pattern ("*.webp");
+
+            var filters = new GLib.ListStore (typeof (Gtk.FileFilter));
+            filters.append (filter);
+            dialog.filters = filters;
+
+            dialog.open_multiple.begin (this, null, (obj, res) => {
+                try {
+                    var list = dialog.open_multiple.end (res);
+                    if (list == null || list.get_n_items () == 0) return;
+
+                    bool creating_new = (presentation == null || presentation.engine != EngineKind.CANVAS);
+                    Presentation target_pres;
+                    if (creating_new) {
+                        target_pres = new Presentation (EngineKind.CANVAS);
+                        target_pres.theme_id = "obsidian-studio";
+                        target_pres.aspect_ratio = AspectRatio.RATIO_16_9;
+                        target_pres.title = "Imported Figures";
+                        target_pres.slides.clear ();
+                    } else {
+                        target_pres = presentation;
+                    }
+
+                    var theme = ThemePreset.get_by_id (target_pres.theme_id);
+                    double margin = 80.0;
+                    double fx = target_pres.aspect_ratio.min_x () + margin;
+                    double fy = margin;
+                    double fw = target_pres.aspect_ratio.virtual_width () - margin * 2.0;
+                    double fh = target_pres.aspect_ratio.virtual_height () - margin * 2.0;
+
+                    int first_new_idx = target_pres.slides.size;
+                    int imported_count = 0;
+                    uint n = list.get_n_items ();
+                    for (uint i = 0; i < n; i++) {
+                        var file = list.get_item (i) as GLib.File;
+                        if (file == null) continue;
+                        try {
+                            uint8[] data;
+                            file.load_contents (null, out data, null);
+                            string bname = (file.get_basename () ?? "").down ();
+                            string ext = "png";
+                            if (bname.has_suffix (".jpg") || bname.has_suffix (".jpeg")) ext = "jpg";
+                            else if (bname.has_suffix (".svg")) ext = "svg";
+                            else if (bname.has_suffix (".webp")) ext = "webp";
+
+                            var asset = target_pres.assets.add_bytes (new GLib.Bytes (data), ext);
+                            if (asset == null) continue;
+
+                            var slide = new SlideModel ();
+                            slide.background_color = theme.bg;
+                            var item = new CanvasItemModel (CanvasItemType.IMAGE);
+                            item.x = fx;
+                            item.y = fy;
+                            item.width = fw;
+                            item.height = fh;
+                            item.fit_mode = ImageFitMode.CONTAIN;
+                            item.asset_id = asset.id;
+                            slide.items.add (item);
+
+                            if (creating_new) {
+                                target_pres.slides.add (slide);
+                            } else {
+                                int insert_idx = target_pres.slides.size;
+                                history.push_and_execute (new AddSlideCommand (target_pres, slide, insert_idx));
+                            }
+                            imported_count++;
+                        } catch (GLib.Error e) {
+                            // Skip unreadable file
+                        }
+                    }
+
+                    if (imported_count == 0) {
+                        show_toast ("No valid figure images were imported");
+                        return;
+                    }
+
+                    if (creating_new) {
+                        load_presentation (target_pres);
+                        mark_dirty ();
+                    } else {
+                        slide_sidebar.refresh ();
+                        select_slide (first_new_idx);
+                    }
+                    show_toast ("Imported %d figure(s) as slides".printf (imported_count));
                 } catch (GLib.Error e) {
                     // Cancelled by user
                 }
@@ -659,7 +816,8 @@ namespace Belfalas {
             }
 
             try {
-                string name = (file.get_basename () ?? "").down ();
+                string base_name = file.get_basename () ?? "Presentation";
+                string name = base_name.down ();
                 Presentation pres;
                 if (name.has_suffix (".spice")) {
                     pres = SpiceImporter.import_file (file);
@@ -676,15 +834,128 @@ namespace Belfalas {
                 } else if (name.has_suffix (".key")) {
                     pres = OfficeInteropService.import_keynote (file);
                     show_toast ("Imported Keynote (.key) presentation");
+                } else if (name.has_suffix (".qmd") || name.has_suffix (".rmd") || name.has_suffix (".md")) {
+                    pres = import_markdown_handoff (file, base_name);
+                    show_toast ("Imported Markdown/Quarto deck");
+                } else if (name.has_suffix (".tex")) {
+                    pres = import_tex_handoff (file, base_name);
+                    show_toast ("Imported LaTeX Beamer (.tex) source");
                 } else {
                     var storage = new ArchiveStorage ();
                     pres = storage.load (file);
-                    Belfalas.Services.Settings.get_default ().add_recent_file (uri);
                 }
+                Belfalas.Services.Settings.get_default ().add_recent_file (uri);
                 load_presentation (pres);
             } catch (GLib.Error e) {
                 show_toast ("Could not open file: " + e.message);
             }
+        }
+
+        private static Presentation import_markdown_handoff (GLib.File file, string base_name) throws GLib.Error {
+            uint8[] raw;
+            file.load_contents (null, out raw, null);
+            string text = ((string) raw).make_valid ((ssize_t) raw.length).replace ("\r\n", "\n");
+
+            string stem = base_name;
+            int dot = stem.last_index_of_char ('.');
+            if (dot > 0) stem = stem.substring (0, dot);
+
+            string title = stem;
+            string author = "";
+            string body = text;
+
+            if (text.has_prefix ("---\n")) {
+                int end_fm = text.index_of ("\n---", 4);
+                if (end_fm > 0) {
+                    string fm = text.substring (4, end_fm - 4);
+                    foreach (string line in fm.split ("\n")) {
+                        string trimmed = line.strip ();
+                        if (trimmed.has_prefix ("title:")) {
+                            string val = trimmed.substring (6).strip ();
+                            if ((val.has_prefix ("\"") && val.has_suffix ("\"")) ||
+                                (val.has_prefix ("'") && val.has_suffix ("'"))) {
+                                val = val.substring (1, val.length - 2);
+                            }
+                            if (val.length > 0) title = val;
+                        } else if (trimmed.has_prefix ("author:")) {
+                            string val = trimmed.substring (7).strip ();
+                            if ((val.has_prefix ("\"") && val.has_suffix ("\"")) ||
+                                (val.has_prefix ("'") && val.has_suffix ("'"))) {
+                                val = val.substring (1, val.length - 2);
+                            }
+                            if (val.length > 0) author = val;
+                        }
+                    }
+                    int after = text.index_of_char ('\n', end_fm + 4);
+                    body = (after >= 0) ? text.substring (after + 1).strip () : "";
+                }
+            }
+
+            var pres = new Presentation (EngineKind.WEB_MARKDOWN);
+            pres.theme_id = "obsidian-studio";
+            pres.title = title;
+            pres.author = author;
+            pres.suggested_filename = stem + ".belfalas";
+            pres.save_file = null;
+            if (pres.web_deck != null) {
+                pres.web_deck.theme_id = "obsidian-studio";
+                pres.web_deck.html_template = load_resource_text (
+                    "%s/templates/web/obsidian-studio/template.html".printf (Config.RESOURCE_PATH)
+                );
+                pres.web_deck.css_stylesheet = load_resource_text (
+                    "%s/templates/web/obsidian-studio/theme.css".printf (Config.RESOURCE_PATH)
+                );
+                pres.web_deck.markdown_source = body;
+            }
+            return pres;
+        }
+
+        private static Presentation import_tex_handoff (GLib.File file, string base_name) throws GLib.Error {
+            uint8[] raw;
+            file.load_contents (null, out raw, null);
+            string tex_text = ((string) raw).make_valid ((ssize_t) raw.length);
+
+            string stem = base_name;
+            int dot = stem.last_index_of_char ('.');
+            if (dot > 0) stem = stem.substring (0, dot);
+
+            var pres = new Presentation (EngineKind.LATEX_BEAMER);
+            pres.theme_id = "clean-academic";
+            pres.title = stem;
+            pres.suggested_filename = stem + ".belfalas";
+            pres.save_file = null;
+            if (pres.beamer_deck != null) {
+                pres.beamer_deck.theme_id = "clean-academic";
+                pres.beamer_deck.tex_source = tex_text;
+                pres.beamer_deck.trusted_for_autocompile = false;
+            }
+            return pres;
+        }
+
+        private static void update_web_slide_notes (WebDeckModel web_deck, int slide_idx, string new_notes) {
+            string md = web_deck.markdown_source ?? "";
+            var slides = MarkdownRenderer.split_slides (md);
+            if (slide_idx < 0 || slide_idx >= slides.size) return;
+
+            string cur = slides[slide_idx];
+            try {
+                var re = new GLib.Regex ("<!--\\s*notes:\\s*[\\s\\S]*?-->", GLib.RegexCompileFlags.CASELESS);
+                cur = re.replace (cur, -1, 0, "").strip ();
+            } catch (GLib.RegexError e) {}
+
+            string clean_notes = new_notes.strip ();
+            if (clean_notes.length > 0) {
+                if (cur.length > 0) cur += "\n\n";
+                cur += "<!-- notes: " + clean_notes + " -->";
+            }
+            slides[slide_idx] = cur;
+
+            var sb = new StringBuilder ();
+            for (int i = 0; i < slides.size; i++) {
+                if (i > 0) sb.append ("\n\n---\n\n");
+                sb.append (slides[i]);
+            }
+            web_deck.markdown_source = sb.str;
         }
 
         public void save_presentation (bool save_as, bool close_after_save = false) {

@@ -119,11 +119,15 @@ namespace Belfalas.Widgets {
 
             root_overlay.child = slide_stack;
 
-            // Blackout / Whiteout overlay
+            // Lightweight GSK laser dot overlay
+            laser_overlay = new LaserOverlayWidget ();
+            root_overlay.add_overlay (laser_overlay);
+
+            // Blackout / Whiteout overlay (above laser_overlay so blanking hides the laser dot)
             blank_overlay = new Gtk.DrawingArea ();
             blank_overlay.hexpand = true;
             blank_overlay.vexpand = true;
-            blank_overlay.can_target = false;
+            blank_overlay.can_target = true;
             blank_overlay.visible = false;
             blank_overlay.set_draw_func ((area, cr, w, h) => {
                 if (blank_mode == ScreenBlankMode.BLACKOUT) {
@@ -134,11 +138,13 @@ namespace Belfalas.Widgets {
                 cr.rectangle (0, 0, w, h);
                 cr.fill ();
             });
+            var blank_click = new Gtk.GestureClick ();
+            blank_click.set_button (Gdk.BUTTON_PRIMARY);
+            blank_click.pressed.connect ((n_press, x, y) => {
+                blank_click.set_state (Gtk.EventSequenceState.CLAIMED);
+            });
+            blank_overlay.add_controller (blank_click);
             root_overlay.add_overlay (blank_overlay);
-
-            // Lightweight GSK laser dot overlay
-            laser_overlay = new LaserOverlayWidget ();
-            root_overlay.add_overlay (laser_overlay);
 
             this.child = root_overlay;
 
@@ -155,10 +161,11 @@ namespace Belfalas.Widgets {
             });
             ((Gtk.Widget) this).add_controller (motion_ctrl);
 
-            // Left-click to advance slide
+            // Left-click to advance slide (blocked when blanked)
             var click_ctrl = new Gtk.GestureClick ();
             click_ctrl.set_button (Gdk.BUTTON_PRIMARY);
             click_ctrl.pressed.connect ((n_press, x, y) => {
+                if (blank_mode != ScreenBlankMode.NORMAL) return;
                 next_requested ();
             });
             ((Gtk.Widget) this).add_controller (click_ctrl);
@@ -273,7 +280,11 @@ namespace Belfalas.Widgets {
                     return true;
 
                 case Gdk.Key.Escape:
-                    exit_requested ();
+                    if (blank_mode != ScreenBlankMode.NORMAL) {
+                        set_blank_mode (ScreenBlankMode.NORMAL);
+                    } else {
+                        exit_requested ();
+                    }
                     return true;
 
                 default:

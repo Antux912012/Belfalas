@@ -13,10 +13,14 @@ namespace Belfalas.Widgets {
         public signal void whiteout_toggled ();
         public signal void laser_moved (double nx, double ny, bool visible);
         public signal void exit_requested ();
+        public signal void swap_displays_requested ();
 
+        private Gtk.Overlay cur_overlay;
         private Gtk.Picture current_picture;
+        private Gtk.DrawingArea laser_preview_overlay;
         private Gtk.Picture next_picture;
         private Gtk.Label slide_counter_lbl;
+        private Gtk.Button swap_btn;
 
         private Gtk.Label elapsed_lbl;
         private Gtk.Label wall_clock_lbl;
@@ -40,7 +44,6 @@ namespace Belfalas.Widgets {
         private bool syncing_blank = false;
 
         private Gtk.ToggleButton laser_toggle;
-        private Gtk.DrawingArea laser_pad;
         private double pad_nx = 0.5;
         private double pad_ny = 0.5;
         private bool pad_hovered = false;
@@ -118,6 +121,12 @@ namespace Belfalas.Widgets {
             end_btn.clicked.connect (() => exit_requested ());
             header.pack_end (end_btn);
 
+            swap_btn = new Gtk.Button.from_icon_name ("object-flip-horizontal-symbolic");
+            swap_btn.tooltip_text = "Swap Audience & Presenter Displays";
+            swap_btn.clicked.connect (() => swap_displays_requested ());
+            swap_btn.visible = false;
+            header.pack_end (swap_btn);
+
             toolbar_view.add_top_bar (header);
 
             // Main content grid
@@ -188,17 +197,61 @@ namespace Belfalas.Widgets {
 
             var current_col = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
             current_col.hexpand = true;
+
+            var cur_header = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
             var cur_lbl = new Gtk.Label ("Current Slide");
             cur_lbl.add_css_class ("heading");
+            cur_lbl.hexpand = true;
             cur_lbl.xalign = 0.0f;
-            current_col.append (cur_lbl);
+            laser_toggle = new Gtk.ToggleButton ();
+            laser_toggle.label = "Laser (L)";
+            laser_toggle.tooltip_text = "Toggle Laser Pointer on Current Slide (L)";
+            laser_toggle.toggled.connect (() => {
+                laser_moved (pad_nx, pad_ny, laser_toggle.active && pad_hovered);
+                laser_preview_overlay.queue_draw ();
+            });
+            cur_header.append (cur_lbl);
+            cur_header.append (laser_toggle);
+            current_col.append (cur_header);
 
             var cur_frame = new Gtk.Frame (null);
             cur_frame.vexpand = true;
+            cur_overlay = new Gtk.Overlay ();
             current_picture = new Gtk.Picture ();
             current_picture.content_fit = Gtk.ContentFit.CONTAIN;
             current_picture.can_shrink = true;
-            cur_frame.child = current_picture;
+            cur_overlay.child = current_picture;
+
+            laser_preview_overlay = new Gtk.DrawingArea ();
+            laser_preview_overlay.hexpand = true;
+            laser_preview_overlay.vexpand = true;
+            laser_preview_overlay.can_target = false;
+            laser_preview_overlay.set_draw_func ((area, cr, w, h) => {
+                if (laser_toggle.active && pad_hovered) {
+                    cr.set_source_rgba (0.95, 0.15, 0.15, 0.9);
+                    cr.arc (pad_nx * w, pad_ny * h, 6.0, 0, 2.0 * Math.PI);
+                    cr.fill ();
+                }
+            });
+            cur_overlay.add_overlay (laser_preview_overlay);
+
+            var pad_motion = new Gtk.EventControllerMotion ();
+            pad_motion.enter.connect ((x, y) => {
+                pad_hovered = true;
+                update_pad_coords (x, y);
+            });
+            pad_motion.motion.connect ((x, y) => {
+                pad_hovered = true;
+                update_pad_coords (x, y);
+            });
+            pad_motion.leave.connect (() => {
+                pad_hovered = false;
+                laser_moved (pad_nx, pad_ny, false);
+                laser_preview_overlay.queue_draw ();
+            });
+            cur_overlay.add_controller (pad_motion);
+
+            cur_frame.child = cur_overlay;
             current_col.append (cur_frame);
             panes.start_child = current_col;
 
@@ -217,51 +270,6 @@ namespace Belfalas.Widgets {
             next_picture.can_shrink = true;
             next_frame.child = next_picture;
             side_col.append (next_frame);
-
-            // Laser Pad
-            var laser_header = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
-            var laser_lbl = new Gtk.Label ("Laser Pointer Pad");
-            laser_lbl.add_css_class ("heading");
-            laser_lbl.hexpand = true;
-            laser_lbl.xalign = 0.0f;
-            laser_toggle = new Gtk.ToggleButton ();
-            laser_toggle.label = "Laser (L)";
-            laser_toggle.toggled.connect (() => {
-                laser_moved (pad_nx, pad_ny, laser_toggle.active && pad_hovered);
-                laser_pad.queue_draw ();
-            });
-            laser_header.append (laser_lbl);
-            laser_header.append (laser_toggle);
-            side_col.append (laser_header);
-
-            laser_pad = new Gtk.DrawingArea ();
-            laser_pad.add_css_class ("belfalas-laser-pad");
-            laser_pad.vexpand = true;
-            laser_pad.set_content_height (100);
-            laser_pad.set_draw_func ((area, cr, w, h) => {
-                if (laser_toggle.active && pad_hovered) {
-                    cr.set_source_rgba (0.95, 0.15, 0.15, 0.9);
-                    cr.arc (pad_nx * w, pad_ny * h, 6.0, 0, 2.0 * Math.PI);
-                    cr.fill ();
-                }
-            });
-
-            var pad_motion = new Gtk.EventControllerMotion ();
-            pad_motion.enter.connect ((x, y) => {
-                pad_hovered = true;
-                update_pad_coords (x, y);
-            });
-            pad_motion.motion.connect ((x, y) => {
-                pad_hovered = true;
-                update_pad_coords (x, y);
-            });
-            pad_motion.leave.connect (() => {
-                pad_hovered = false;
-                laser_moved (pad_nx, pad_ny, false);
-                laser_pad.queue_draw ();
-            });
-            laser_pad.add_controller (pad_motion);
-            side_col.append (laser_pad);
 
             var side_scroll = new Gtk.ScrolledWindow ();
             side_scroll.hscrollbar_policy = Gtk.PolicyType.NEVER;
@@ -317,10 +325,10 @@ namespace Belfalas.Widgets {
             notes_view.add_css_class ("presenter-notes");
 
             notes_css = new Gtk.CssProvider ();
-            var display = Gdk.Display.get_default ();
-            if (display != null) {
+            var disp = Gdk.Display.get_default ();
+            if (disp != null) {
                 Gtk.StyleContext.add_provider_for_display (
-                    display,
+                    disp,
                     notes_css,
                     Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
                 );
@@ -333,9 +341,9 @@ namespace Belfalas.Widgets {
             toolbar_view.content = main_box;
             this.content = toolbar_view;
 
-            // Keybindings
+            // Keybindings (BUBBLE phase so focused buttons/textviews handle Space/Return first)
             var key_ctrl = new Gtk.EventControllerKey ();
-            key_ctrl.propagation_phase = Gtk.PropagationPhase.CAPTURE;
+            key_ctrl.propagation_phase = Gtk.PropagationPhase.BUBBLE;
             key_ctrl.key_pressed.connect (on_key_pressed);
             ((Gtk.Widget) this).add_controller (key_ctrl);
 
@@ -365,25 +373,31 @@ namespace Belfalas.Widgets {
         public override void dispose () {
             stop_timer ();
             if (notes_css != null) {
-                var display = Gdk.Display.get_default ();
-                if (display != null) {
-                    Gtk.StyleContext.remove_provider_for_display (display, notes_css);
+                var disp = Gdk.Display.get_default ();
+                if (disp != null) {
+                    Gtk.StyleContext.remove_provider_for_display (disp, notes_css);
                 }
                 notes_css = null;
             }
             base.dispose ();
         }
 
+        public void set_can_swap_displays (bool can_swap) {
+            if (swap_btn != null) {
+                swap_btn.visible = can_swap;
+            }
+        }
+
         private void update_pad_coords (double x, double y) {
-            int w = laser_pad.get_width ();
-            int h = laser_pad.get_height ();
+            int w = cur_overlay.get_width ();
+            int h = cur_overlay.get_height ();
             if (w <= 0 || h <= 0) return;
             pad_nx = (x / (double) w).clamp (0.0, 1.0);
             pad_ny = (y / (double) h).clamp (0.0, 1.0);
             if (laser_toggle.active) {
                 laser_moved (pad_nx, pad_ny, true);
             }
-            laser_pad.queue_draw ();
+            laser_preview_overlay.queue_draw ();
         }
 
         private void apply_notes_font () {
@@ -404,13 +418,29 @@ namespace Belfalas.Widgets {
                 double target_sec = (double) target_min * 60.0;
                 double frac = ((double) elapsed_seconds / target_sec).clamp (0.0, 1.0);
                 pacing_bar.fraction = frac;
-                pacing_bar.text = "%d / %d min".printf (elapsed_seconds / 60, target_min);
+                if (elapsed_seconds > (int) target_sec) {
+                    if (!pacing_bar.has_css_class ("overtime")) pacing_bar.add_css_class ("overtime");
+                    if (!elapsed_lbl.has_css_class ("overtime")) elapsed_lbl.add_css_class ("overtime");
+                    int over_min = ((elapsed_seconds - (int) target_sec) + 59) / 60;
+                    pacing_bar.text = "%d / %d min (+%d min overtime)".printf (elapsed_seconds / 60, target_min, over_min);
+                } else {
+                    if (pacing_bar.has_css_class ("overtime")) pacing_bar.remove_css_class ("overtime");
+                    if (elapsed_lbl.has_css_class ("overtime")) elapsed_lbl.remove_css_class ("overtime");
+                    pacing_bar.text = "%d / %d min".printf (elapsed_seconds / 60, target_min);
+                }
             } else {
                 pacing_bar.visible = false;
+                if (elapsed_lbl.has_css_class ("overtime")) elapsed_lbl.remove_css_class ("overtime");
             }
         }
 
         private bool on_key_pressed (uint keyval, uint keycode, Gdk.ModifierType state) {
+            var focus_w = get_focus ();
+            if (focus_w is Gtk.Button || focus_w is Gtk.TextView || focus_w is Gtk.Editable) {
+                if (keyval == Gdk.Key.space || keyval == Gdk.Key.Return || keyval == Gdk.Key.KP_Enter) {
+                    return false;
+                }
+            }
             switch (keyval) {
                 case Gdk.Key.Right:
                 case Gdk.Key.Down:
@@ -418,11 +448,16 @@ namespace Belfalas.Widgets {
                 case Gdk.Key.Return:
                 case Gdk.Key.KP_Enter:
                 case Gdk.Key.Page_Down:
+                case Gdk.Key.n:
+                case Gdk.Key.N:
                     next_requested ();
                     return true;
                 case Gdk.Key.Left:
                 case Gdk.Key.Up:
                 case Gdk.Key.Page_Up:
+                case Gdk.Key.BackSpace:
+                case Gdk.Key.p:
+                case Gdk.Key.P:
                     prev_requested ();
                     return true;
                 case Gdk.Key.Home:

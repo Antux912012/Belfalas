@@ -25,22 +25,42 @@ namespace Belfalas.Widgets {
             scrolled.hscrollbar_policy = Gtk.PolicyType.NEVER;
 
             var clamp = new Adw.Clamp ();
-            clamp.maximum_size = 820;
+            clamp.maximum_size = 860;
             clamp.tightening_threshold = 540;
-            clamp.margin_top = 24;
-            clamp.margin_bottom = 32;
+            clamp.margin_top = 14;
+            clamp.margin_bottom = 18;
             clamp.margin_start = 24;
             clamp.margin_end = 24;
 
-            var content = new Gtk.Box (Gtk.Orientation.VERTICAL, 24);
-            content.valign = Gtk.Align.CENTER;
+            var content = new Gtk.Box (Gtk.Orientation.VERTICAL, 16);
+            content.valign = Gtk.Align.START;
 
-            var status = new Adw.StatusPage ();
-            status.icon_name = Config.APP_ID;
-            status.title = "Belfalas";
-            status.description = "Craft clear slides, visually or in code.";
+            // Compact 720p-friendly hero header
+            var hero = new Gtk.Box (Gtk.Orientation.VERTICAL, 10);
+            hero.halign = Gtk.Align.CENTER;
+            hero.margin_top = 4;
+            hero.margin_bottom = 4;
 
-            var btn_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 12);
+            var title_row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 12);
+            title_row.halign = Gtk.Align.CENTER;
+            var app_icon = new Gtk.Image.from_icon_name (Config.APP_ID);
+            app_icon.pixel_size = 48;
+            title_row.append (app_icon);
+
+            var title_col = new Gtk.Box (Gtk.Orientation.VERTICAL, 2);
+            title_col.valign = Gtk.Align.CENTER;
+            var hero_title = new Gtk.Label ("Belfalas");
+            hero_title.add_css_class ("title-1");
+            hero_title.xalign = 0.0f;
+            var hero_sub = new Gtk.Label ("Craft clear slides, visually or in code.");
+            hero_sub.add_css_class ("dim-label");
+            hero_sub.xalign = 0.0f;
+            title_col.append (hero_title);
+            title_col.append (hero_sub);
+            title_row.append (title_col);
+            hero.append (title_row);
+
+            var btn_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 10);
             btn_box.halign = Gtk.Align.CENTER;
 
             var new_btn = new Gtk.Button.with_label ("New Presentation");
@@ -48,14 +68,20 @@ namespace Belfalas.Widgets {
             new_btn.add_css_class ("pill");
             new_btn.clicked.connect (() => new_presentation_requested (EngineKind.CANVAS));
 
-            var open_btn = new Gtk.Button.with_label ("Open File…");
+            var open_btn = new Gtk.Button.with_label ("Open…");
             open_btn.add_css_class ("pill");
             open_btn.clicked.connect (() => open_file_requested ());
 
+            var import_btn = new Gtk.Button.with_label ("Import Deck / Imladris (.qmd/.pptx)");
+            import_btn.add_css_class ("pill");
+            import_btn.tooltip_text = "Import Quarto (.qmd), Markdown (.md), LaTeX (.tex), PowerPoint, ODP, Keynote, or Spice-Up decks";
+            import_btn.clicked.connect (() => open_file_requested ());
+
             btn_box.append (new_btn);
             btn_box.append (open_btn);
-            status.child = btn_box;
-            content.append (status);
+            btn_box.append (import_btn);
+            hero.append (btn_box);
+            content.append (hero);
 
             // Subtle 3-card studio capability strip
             var capabilities_flow = new Gtk.FlowBox ();

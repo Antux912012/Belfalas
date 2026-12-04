@@ -7,18 +7,36 @@ using Belfalas.Services;
 namespace Belfalas.Engines.Web {
 
     public class WebPreviewView : Gtk.Widget {
+        private class ViewSlot : GLib.Object {
+            private GLib.WeakRef weak_view;
+
+            public ViewSlot (WebPreviewView view) {
+                weak_view = GLib.WeakRef (view);
+            }
+
+            public WebPreviewView? get_view () {
+                return (WebPreviewView?) weak_view.get ();
+            }
+        }
+
         private static WebKit.NetworkSession? shared_session = null;
         private static WebKit.WebContext? shared_context = null;
-        private static AssetStore? shared_assets = null;
+        private static Gee.HashMap<string, ViewSlot>? view_registry = null;
         private static GLib.Regex? asset_uri_regex = null;
 
-        private WebKit.WebView web_view;
+        private WebKit.WebView? web_view = null;
         private AssetStore? local_assets = null;
+        private string view_id = "";
         private int pending_slide_index = 0;
         private int pending_build_step = int.MAX;
         private bool page_loaded = false;
+        private bool is_disposed = false;
+        private GLib.Cancellable? js_cancellable = null;
+        private ulong decide_policy_id = 0;
+        private ulong load_changed_id = 0;
+        private ulong realize_id = 0;
 
-        public WebKit.WebView internal_web_view { get { return web_view; } }
+        public WebKit.WebView? internal_web_view { get { return web_view; } }
 
         private static void ensure_shared_context () {
             if (shared_session == null) {
@@ -29,9 +47,12 @@ namespace Belfalas.Engines.Web {
                 shared_context.set_cache_model (WebKit.CacheModel.DOCUMENT_VIEWER);
                 shared_context.register_uri_scheme ("belfalas-asset", handle_asset_uri);
             }
+            if (view_registry == null) {
+                view_registry = new Gee.HashMap<string, ViewSlot> ();
+            }
             if (asset_uri_regex == null) {
                 try {
-                    asset_uri_regex = new GLib.Regex ("^belfalas-asset://deck/([a-zA-Z0-9_-]+\\.[a-zA-Z0-9]{1,8})$");
+                    asset_uri_regex = new GLib.Regex ("^belfalas-asset://([a-zA-Z0-9_-]+)/([a-zA-Z0-9._-]+\\.[a-zA-Z0-9]{1,8})$");
                 } catch (GLib.RegexError e) {
                     warning ("Asset URI regex error: %s", e.message);
                 }
@@ -46,13 +67,21 @@ namespace Belfalas.Engines.Web {
                 return;
             }
 
-            string fname = mi.fetch (1);
-            if (!AssetStore.is_valid_filename (fname) || shared_assets == null) {
+            string host = mi.fetch (1);
+            string fname = mi.fetch (2);
+            if (!MarkdownRenderer.is_safe_asset_filename (fname) || view_registry == null) {
                 request.finish_error (new GLib.IOError.NOT_FOUND ("Asset not found"));
                 return;
             }
 
-            AssetEntry? entry = shared_assets.get_by_filename (fname);
+            ViewSlot? slot = view_registry.get (host);
+            WebPreviewView? view = (slot != null) ? slot.get_view () : null;
+            if (view == null || view.is_disposed || view.local_assets == null) {
+                request.finish_error (new GLib.IOError.NOT_FOUND ("Asset not found"));
+                return;
+            }
+
+            AssetEntry? entry = view.local_assets.get_by_filename (fname);
             if (entry == null) {
                 request.finish_error (new GLib.IOError.NOT_FOUND ("Asset not found"));
                 return;
@@ -68,6 +97,9 @@ namespace Belfalas.Engines.Web {
             vexpand = true;
 
             ensure_shared_context ();
+            view_id = "view-" + GLib.Uuid.string_random ().replace ("-", "").substring (0, 12);
+            view_registry.set (view_id, new ViewSlot (this));
+            js_cancellable = new GLib.Cancellable ();
 
             var settings = new WebKit.Settings ();
             // WebKitGTK 6.0 only has ALWAYS and NEVER (ON_DEMAND was removed in 6.0)
@@ -95,7 +127,7 @@ namespace Belfalas.Engines.Web {
             web_view.vexpand = true;
 
             // Block external navigation
-            web_view.decide_policy.connect ((decision, decision_type) => {
+            decide_policy_id = web_view.decide_policy.connect ((decision, decision_type) => {
                 if (decision_type == WebKit.PolicyDecisionType.NAVIGATION_ACTION) {
                     var nav_decision = (WebKit.NavigationPolicyDecision) decision;
                     var action = nav_decision.get_navigation_action ();
@@ -108,7 +140,8 @@ namespace Belfalas.Engines.Web {
                 return false;
             });
 
-            web_view.load_changed.connect ((load_event) => {
+            load_changed_id = web_view.load_changed.connect ((load_event) => {
+                if (is_disposed) return;
                 if (load_event == WebKit.LoadEvent.FINISHED) {
                     page_loaded = true;
                     apply_slide_js (pending_slide_index, pending_build_step);
@@ -117,7 +150,8 @@ namespace Belfalas.Engines.Web {
 
             web_view.set_parent (this);
 
-            realize.connect (() => {
+            realize_id = realize.connect (() => {
+                if (is_disposed || web_view == null) return;
                 var native = get_native ();
                 if (native != null && native.get_renderer () is Gsk.CairoRenderer) {
                     web_view.get_settings ().hardware_acceleration_policy = WebKit.HardwareAccelerationPolicy.NEVER;
@@ -126,29 +160,41 @@ namespace Belfalas.Engines.Web {
         }
 
         public void load_presentation (Presentation pres, int slide_index = 0, int build_step = int.MAX) {
+            if (is_disposed || web_view == null) return;
             local_assets = pres.assets;
-            shared_assets = pres.assets;
             pending_slide_index = slide_index;
             pending_build_step = build_step;
             page_loaded = false;
 
             string html = build_preview_html (pres);
-            web_view.load_html (html, "belfalas-asset://deck/");
+            web_view.load_html (html, "belfalas-asset://%s/".printf (view_id));
         }
 
         public void show_slide (int idx, int build_step = int.MAX) {
+            if (is_disposed) return;
             pending_slide_index = idx;
             pending_build_step = build_step;
-            if (local_assets != null) {
-                shared_assets = local_assets;
-            }
             if (page_loaded) {
                 apply_slide_js (idx, build_step);
             }
         }
 
+        private void eval_js_safe (string js) {
+            if (is_disposed || web_view == null) return;
+            web_view.evaluate_javascript.begin (js, -1, null, null, js_cancellable, (obj, res) => {
+                if (is_disposed || web_view == null) return;
+                try {
+                    web_view.evaluate_javascript.end (res);
+                } catch (GLib.Error e) {
+                    if (!(e is GLib.IOError.CANCELLED)) {
+                        warning ("WebPreviewView JS error: %s", e.message);
+                    }
+                }
+            });
+        }
+
         public void update_theme_live (ThemePreset theme, Gee.HashMap<string, string>? overrides = null) {
-            if (!page_loaded) return;
+            if (is_disposed || !page_loaded || web_view == null) return;
 
             string bg = resolve_color (overrides, "--slide-bg", theme.bg);
             string surface = resolve_color (overrides, "--slide-surface", theme.surface);
@@ -181,10 +227,11 @@ namespace Belfalas.Engines.Web {
                 js_quote (font_heading),
                 js_quote (font_body)
             );
-            web_view.evaluate_javascript.begin (js, -1, null, null, null);
+            eval_js_safe (js);
         }
 
         private void apply_slide_js (int idx, int build_step) {
+            if (is_disposed || web_view == null) return;
             int step_val = (build_step == int.MAX) ? 999999 : build_step;
             string js = """(function(idx, step) {
   window.belfalasShowSlide = function(i, s) {
@@ -202,11 +249,12 @@ namespace Belfalas.Engines.Web {
   };
   window.belfalasShowSlide(idx, step);
 })(%d, %d);""".printf (idx, step_val);
-            web_view.evaluate_javascript.begin (js, -1, null, null, null);
+            eval_js_safe (js);
         }
 
-        private static string build_preview_html (Presentation pres) {
+        private string build_preview_html (Presentation pres) {
             string base_html = MarkdownRenderer.build_deck_html (pres, false, false);
+            base_html = base_html.replace ("belfalas-asset://deck/", "belfalas-asset://%s/".printf (view_id));
             string base_layout_css = """<style id="belfalas-base-layout">
 html, body { margin: 0; padding: 0; width: 100%%; height: 100%%; background: var(--slide-bg, #18191E); color: var(--slide-fg, #F5F6FA); font-family: var(--font-body, sans-serif); overflow: hidden; }
 main.deck { width: 100vw; height: 100vh; position: relative; }
@@ -254,13 +302,33 @@ section.slide img { max-width: 100%%; max-height: 65vh; object-fit: contain; }
         }
 
         public override void dispose () {
-            if (shared_assets == local_assets) {
-                shared_assets = null;
+            is_disposed = true;
+            if (js_cancellable != null) {
+                js_cancellable.cancel ();
+                js_cancellable = null;
+            }
+            if (view_registry != null && view_id.length > 0) {
+                view_registry.unset (view_id);
+            }
+            if (realize_id != 0) {
+                this.disconnect (realize_id);
+                realize_id = 0;
+            }
+            if (web_view != null) {
+                if (decide_policy_id != 0) {
+                    web_view.disconnect (decide_policy_id);
+                    decide_policy_id = 0;
+                }
+                if (load_changed_id != 0) {
+                    web_view.disconnect (load_changed_id);
+                    load_changed_id = 0;
+                }
+                if (web_view.get_parent () == this) {
+                    web_view.unparent ();
+                }
+                web_view = null;
             }
             local_assets = null;
-            if (web_view != null && web_view.get_parent () == this) {
-                web_view.unparent ();
-            }
             base.dispose ();
         }
     }

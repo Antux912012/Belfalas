@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later */
 
 using Belfalas.Models;
+using Belfalas.Engines.Beamer;
 using Belfalas.Engines.Canvas;
 using Belfalas.Engines.Web;
 
@@ -196,11 +197,24 @@ section.slide img { max-width: 100%; max-height: 65vh; object-fit: contain; }
             Presentation pres,
             GLib.File dest
         ) throws GLib.Error {
-            if (pres.beamer_deck == null || pres.beamer_deck.cached_pdf_bytes == null) {
-                throw new GLib.IOError.NOT_FOUND ("No compiled Beamer PDF available. Compile the deck first.");
+            if (pres.beamer_deck == null) {
+                throw new GLib.IOError.NOT_FOUND ("No Beamer deck available.");
+            }
+            GLib.Bytes? pdf_bytes = pres.beamer_deck.cached_pdf_bytes;
+            if (pdf_bytes == null) {
+                var compiler = new BeamerCompiler ();
+                var res = compiler.compile_sync (pres);
+                compiler.cleanup ();
+                if (!res.success || res.pdf_bytes == null) {
+                    throw new GLib.IOError.FAILED (
+                        res.error_summary.length > 0 ? res.error_summary : "Beamer compilation failed"
+                    );
+                }
+                pres.beamer_deck.cached_pdf_bytes = res.pdf_bytes;
+                pdf_bytes = res.pdf_bytes;
             }
             dest.replace_contents (
-                pres.beamer_deck.cached_pdf_bytes.get_data (),
+                pdf_bytes.get_data (),
                 null,
                 false,
                 GLib.FileCreateFlags.REPLACE_DESTINATION,
@@ -222,6 +236,44 @@ section.slide img { max-width: 100%; max-height: 65vh; object-fit: contain; }
                 GLib.FileCreateFlags.REPLACE_DESTINATION,
                 null
             );
+
+            GLib.File? parent_dir = dest.get_parent ();
+            if (parent_dir != null) {
+                string theme_id = (pres.beamer_deck.theme_id != null && pres.beamer_deck.theme_id.length > 0)
+                    ? pres.beamer_deck.theme_id
+                    : pres.theme_id;
+                var theme = ThemePreset.get_by_id (theme_id);
+                string theme_tex = ThemeProjector.build_beamer_theme_tex (theme);
+                var theme_file = parent_dir.get_child ("belfalas-theme.tex");
+                theme_file.replace_contents (
+                    theme_tex.data,
+                    null,
+                    false,
+                    GLib.FileCreateFlags.REPLACE_DESTINATION,
+                    null
+                );
+
+                var all_assets = pres.assets.list_all ();
+                if (all_assets.size > 0) {
+                    var assets_dir = parent_dir.get_child ("assets");
+                    try {
+                        assets_dir.make_directory_with_parents (null);
+                    } catch (GLib.IOError.EXISTS e) {
+                        // Directory already exists
+                    }
+                    foreach (var entry in all_assets) {
+                        if (!AssetStore.is_valid_filename (entry.filename)) continue;
+                        var asset_file = assets_dir.get_child (entry.filename);
+                        asset_file.replace_contents (
+                            entry.data.get_data (),
+                            null,
+                            false,
+                            GLib.FileCreateFlags.REPLACE_DESTINATION,
+                            null
+                        );
+                    }
+                }
+            }
         }
     }
 }

@@ -25,7 +25,7 @@ namespace Belfalas.Widgets {
             revealer.reveal_child = false;
 
             var container = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
-            container.height_request = 150;
+            container.height_request = 110;
             container.append (new Gtk.Separator (Gtk.Orientation.HORIZONTAL));
 
             var header = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);

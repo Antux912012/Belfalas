@@ -23,6 +23,8 @@ namespace Belfalas.Widgets {
 
         private QuickAction active_action = QuickAction.DRAFT_SLIDE;
         private GLib.Cancellable? active_cancellable = null;
+        private bool is_closed_or_disposed = false;
+        private ulong config_changed_id = 0;
 
         private Gtk.Label status_badge;
         private Gtk.ToggleButton draft_chip;
@@ -34,6 +36,7 @@ namespace Belfalas.Widgets {
         private Gtk.Button cancel_btn;
         private Gtk.Spinner spinner;
         private Gtk.Label error_label;
+        private Gtk.CheckButton replace_active_check;
         private Gtk.Button insert_slide_btn;
         private Gtk.Button apply_notes_btn;
 
@@ -122,13 +125,19 @@ namespace Belfalas.Widgets {
             refine_chip.add_css_class ("pill");
 
             draft_chip.toggled.connect (() => {
-                if (draft_chip.active) active_action = QuickAction.DRAFT_SLIDE;
+                if (draft_chip.active) {
+                    active_action = QuickAction.DRAFT_SLIDE;
+                    if (replace_active_check != null) replace_active_check.active = false;
+                }
             });
             notes_chip.toggled.connect (() => {
                 if (notes_chip.active) active_action = QuickAction.SPEAKER_NOTES;
             });
             refine_chip.toggled.connect (() => {
-                if (refine_chip.active) active_action = QuickAction.REFINE_CONTENT;
+                if (refine_chip.active) {
+                    active_action = QuickAction.REFINE_CONTENT;
+                    if (replace_active_check != null) replace_active_check.active = true;
+                }
             });
 
             chips_box.append (draft_chip);
@@ -218,7 +227,15 @@ namespace Belfalas.Widgets {
 
             // Bottom apply buttons
             var apply_row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
-            apply_row.halign = Gtk.Align.END;
+
+            replace_active_check = new Gtk.CheckButton.with_label ("Replace active slide");
+            replace_active_check.hexpand = true;
+            replace_active_check.halign = Gtk.Align.START;
+            replace_active_check.toggled.connect (() => {
+                if (insert_slide_btn != null) {
+                    insert_slide_btn.label = replace_active_check.active ? "Replace Slide" : "Insert into Slide";
+                }
+            });
 
             apply_notes_btn = new Gtk.Button.with_label ("Apply to Notes");
             apply_notes_btn.clicked.connect (() => {
@@ -236,11 +253,18 @@ namespace Belfalas.Widgets {
                 if (presentation == null) return;
                 string txt = response_view.buffer.text.strip ();
                 if (txt.length == 0) return;
-                ElrondAiService.apply_ai_response_to_presentation (presentation, current_slide, txt, history);
+                ElrondAiService.apply_ai_response_to_presentation (
+                    presentation,
+                    current_slide,
+                    txt,
+                    history,
+                    replace_active_check.active
+                );
                 applied_to_slide (false);
                 close ();
             });
 
+            apply_row.append (replace_active_check);
             apply_row.append (apply_notes_btn);
             apply_row.append (insert_slide_btn);
             body.append (apply_row);
@@ -248,26 +272,28 @@ namespace Belfalas.Widgets {
             toolbar_view.content = body;
             this.child = toolbar_view;
 
-            ai.config_changed.connect (refresh_status_badge);
+            config_changed_id = ai.config_changed.connect (refresh_status_badge);
             refresh_status_badge ();
             update_action_sensitivity ();
         }
 
         private void refresh_status_badge () {
+            if (is_closed_or_disposed || status_badge == null) return;
             var prov = ai.active_provider;
             string model = ai.get_model_for (prov);
             status_badge.label = "%s · %s".printf (prov.get_display_name (), model);
         }
 
         private void update_action_sensitivity () {
-            if (insert_slide_btn == null || apply_notes_btn == null) return;
+            if (is_closed_or_disposed || insert_slide_btn == null || apply_notes_btn == null) return;
             bool has_text = response_view.buffer.text.strip ().length > 0;
             bool has_pres = (presentation != null);
             insert_slide_btn.sensitive = has_text && has_pres;
-            apply_notes_btn.sensitive = has_text && has_pres && (presentation.engine != EngineKind.WEB_MARKDOWN);
+            apply_notes_btn.sensitive = has_text && has_pres;
         }
 
         private void set_busy (bool busy) {
+            if (is_closed_or_disposed) return;
             send_btn.sensitive = !busy;
             cancel_btn.visible = busy;
             spinner.visible = busy;
@@ -275,6 +301,7 @@ namespace Belfalas.Widgets {
         }
 
         private void run_prompt () {
+            if (is_closed_or_disposed) return;
             string user_input = prompt_view.buffer.text.strip ();
             if (user_input.length == 0 && active_action == QuickAction.DRAFT_SLIDE) {
                 error_label.label = "Enter a topic or instruction first.";
@@ -310,6 +337,14 @@ namespace Belfalas.Widgets {
             active_cancellable = new GLib.Cancellable ();
 
             ai.chat_completion_async.begin (sys_prompt, built_prompt, active_cancellable, (obj, res) => {
+                if (is_closed_or_disposed) {
+                    try {
+                        ai.chat_completion_async.end (res);
+                    } catch (GLib.Error e) {
+                        // Ignore errors after dialog closed/disposed
+                    }
+                    return;
+                }
                 set_busy (false);
                 try {
                     string reply = ai.chat_completion_async.end (res);
@@ -325,11 +360,25 @@ namespace Belfalas.Widgets {
         }
 
         public override void closed () {
+            is_closed_or_disposed = true;
             if (active_cancellable != null) {
                 active_cancellable.cancel ();
                 active_cancellable = null;
             }
             base.closed ();
+        }
+
+        public override void dispose () {
+            is_closed_or_disposed = true;
+            if (active_cancellable != null) {
+                active_cancellable.cancel ();
+                active_cancellable = null;
+            }
+            if (config_changed_id != 0 && ai != null) {
+                ai.disconnect (config_changed_id);
+                config_changed_id = 0;
+            }
+            base.dispose ();
         }
     }
 }
