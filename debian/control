@@ -1,7 +1,7 @@
 Source: belfalas
 Section: editors
 Priority: optional
-Maintainer: Belfalas Contributors <belfalas@users.noreply.github.com>
+Maintainer: Antonio De Gaetano <antux912012@users.noreply.github.com>
 Build-Depends:
  debhelper-compat (= 14),
  gettext,

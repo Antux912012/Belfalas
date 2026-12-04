@@ -1,0 +1,3 @@
+29637e4cfe209b9b107e79fb82374b2dbd25cd2b0777581baadb20e192d90197  io.github.belfalas.Belfalas.flatpak
+0dc8fafb3d4de78901900bec1fbab02f79be75886c03f503b1ba4972e2f7c5a9  io.github.belfalas.Belfalas-flatpak-x86_64.tar.gz
+ee43d6c22528b018afc56a82d49bf3b2eef4c670c58630b58666ee60144f3cf4  belfalas_1.0.5_amd64.deb

@@ -4,7 +4,7 @@ conf.set_quoted ('VERSION', meson.project_version ())
 conf.set_quoted ('GETTEXT_PACKAGE', gettext_package)
 conf.set_quoted ('LOCALEDIR', join_paths (get_option ('prefix'), get_option ('localedir')))
 conf.set_quoted ('DATADIR', join_paths (get_option ('prefix'), get_option ('datadir')))
-conf.set_quoted ('RESOURCE_PATH', '/io/github/belfalas/Belfalas')
+conf.set_quoted ('RESOURCE_PATH', '/io/github/Antux912012/Belfalas')
 
 config_vala = configure_file (
     input: 'config.vala.in',

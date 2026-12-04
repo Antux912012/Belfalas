@@ -1,11 +1,11 @@
-# Copyright (c) 2026 Belfalas Contributors
+# Copyright (c) 2026 Antonio De Gaetano
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-id: io.github.belfalas.Belfalas
+id: io.github.Antux912012.Belfalas
 runtime: org.gnome.Platform
 runtime-version: '50'
 sdk: org.gnome.Sdk
-command: io.github.belfalas.Belfalas
+command: io.github.Antux912012.Belfalas
 
 finish-args:
   - --share=ipc
@@ -15,7 +15,7 @@ finish-args:
   - --device=dri
 
 add-extensions:
-  io.github.belfalas.Belfalas.Extension.TeXLive:
+  io.github.Antux912012.Belfalas.Extension.TeXLive:
     directory: texlive
     version: '25.08'
     no-autodownload: true

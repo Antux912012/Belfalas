@@ -1,7 +1,7 @@
 # Belfalas
 
 <p align="center">
-  <img src="data/icons/io.github.belfalas.Belfalas.svg" width="128" height="128" alt="Belfalas icon"/>
+  <img src="data/icons/io.github.Antux912012.Belfalas.svg" width="128" height="128" alt="Belfalas icon"/>
 </p>
 
 **Belfalas** is a modern **GTK 4 / Libadwaita / Vala** presentation studio for GNU/Linux — the successor to Felipe Escoto's [Spice-Up](https://github.com/Philip-Scott/Spice-up), rebuilt from the ground up for Wayland, Flatpak, and modern hardware (tuned to stay fast from Intel 4th-gen Haswell iGPUs upward).
@@ -43,7 +43,7 @@ PROJECT_DIR=/home/antonio/Projects/Belfalas /home/antonio/Projects/debian-vala-b
   ```
 - **Flatpak (Flathub-compliant):**
   ```bash
-  flatpak-builder --user --disable-rofiles-fuse --force-clean --repo=repo build-flatpak io.github.belfalas.Belfalas.yml
+  flatpak-builder --user --disable-rofiles-fuse --force-clean --repo=repo build-flatpak io.github.Antux912012.Belfalas.yml
   ```
 
 ## License & Credits

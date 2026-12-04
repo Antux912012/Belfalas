@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <gresources>
-  <gresource prefix="/io/github/belfalas/Belfalas">
+  <gresource prefix="/io/github/Antux912012/Belfalas">
     <file>style.css</file>
     <file>icons/ai-elrond.png</file>
-    <file>icons/io.github.belfalas.Belfalas.svg</file>
-    <file>icons/io.github.belfalas.Belfalas-symbolic.svg</file>
+    <file>icons/io.github.Antux912012.Belfalas.svg</file>
+    <file>icons/io.github.Antux912012.Belfalas-symbolic.svg</file>
     <file>templates/web/clean-swiss/template.html</file>
     <file>templates/web/clean-swiss/theme.css</file>
     <file>templates/web/obsidian-studio/template.html</file>

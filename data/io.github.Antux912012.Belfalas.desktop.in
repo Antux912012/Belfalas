@@ -2,8 +2,8 @@
 Name=Belfalas
 GenericName=Presentation Studio
 Comment=Create visual, Markdown, and LaTeX Beamer presentations
-Exec=io.github.belfalas.Belfalas %F
-Icon=io.github.belfalas.Belfalas
+Exec=io.github.Antux912012.Belfalas %F
+Icon=io.github.Antux912012.Belfalas
 Terminal=false
 Type=Application
 Categories=Office;Presentation;GTK;

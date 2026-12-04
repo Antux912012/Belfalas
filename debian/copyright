@@ -1,10 +1,10 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: belfalas
-Upstream-Contact: Belfalas Contributors <belfalas@users.noreply.github.com>
+Upstream-Contact: Antonio De Gaetano <antux912012@users.noreply.github.com>
 Source: https://github.com/antonio/Belfalas
 
 Files: *
-Copyright: 2026 Belfalas Contributors
+Copyright: 2026 Antonio De Gaetano
 License: GPL-3.0-or-later
 
 Files:
@@ -14,7 +14,7 @@ Files:
  src/Models/SlideLayoutPreset.vala
  src/Services/SpiceImporter.vala
 Copyright:
- 2026 Belfalas Contributors
+ 2026 Antonio De Gaetano
  2016-2021 Felipe Escoto and Spice-Up Contributors
 License: GPL-3.0-or-later or GPL-2.0-or-later
 Comment:

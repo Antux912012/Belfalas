@@ -135,7 +135,7 @@ namespace Belfalas.Widgets {
             if (has_tex) {
                 tex_row.subtitle = "Detected and ready for live Beamer compilation";
             } else if (BeamerCompiler.is_flatpak ()) {
-                tex_row.subtitle = "Optional: install io.github.belfalas.Belfalas.Extension.TeXLive (offline Beamer PDFs still work)";
+                tex_row.subtitle = "Optional: install io.github.Antux912012.Belfalas.Extension.TeXLive (offline Beamer PDFs still work)";
             } else {
                 tex_row.subtitle = "Optional: install texlive-latex-recommended & texlive-pictures";
             }

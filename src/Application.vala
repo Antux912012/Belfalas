@@ -1,4 +1,4 @@
-/* Copyright (c) 2026 Belfalas Contributors
+/* Copyright (c) 2026 Antonio De Gaetano
  * SPDX-License-Identifier: GPL-3.0-or-later */
 
 using Belfalas.Services;
@@ -276,9 +276,9 @@ namespace Belfalas {
             about.application_name = "Belfalas";
             about.application_icon = Config.APP_ID;
             about.version = Config.VERSION;
-            about.developer_name = "Belfalas Contributors";
+            about.developer_name = "Antonio De Gaetano";
             about.comments = "Craft clear slides, visually or in code.\n\nThis program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.";
-            about.copyright = "© 2026 Belfalas Contributors";
+            about.copyright = "© 2026 Antonio De Gaetano";
             about.license_type = Gtk.License.GPL_3_0;
             about.add_credit_section ("Inspired By", { "Spice-Up (Felipe Escoto)" });
             about.add_credit_section ("Background Patterns", { "SubtlePatterns (CC BY-SA 3.0)" });

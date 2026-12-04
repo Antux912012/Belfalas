@@ -1,7 +1,7 @@
 project (
-    'io.github.belfalas.Belfalas',
+    'io.github.Antux912012.Belfalas',
     'vala', 'c',
-    version: '1.0.5',
+    version: '1.0.6',
     license: 'GPL-3.0-or-later',
     meson_version: '>= 0.59.0',
     default_options: [
@@ -13,7 +13,7 @@ project (
 gnome = import ('gnome')
 i18n = import ('i18n')
 
-app_id = 'io.github.belfalas.Belfalas'
+app_id = 'io.github.Antux912012.Belfalas'
 gettext_package = app_id
 
 cc = meson.get_compiler ('c')

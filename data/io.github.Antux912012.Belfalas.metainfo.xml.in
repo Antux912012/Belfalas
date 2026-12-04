@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.belfalas.Belfalas</id>
+  <id>io.github.Antux912012.Belfalas</id>
   <name>Belfalas</name>
   <summary>Create visual, Markdown, and LaTeX Beamer presentations</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
-  <developer id="io.github.belfalas">
-    <name>Belfalas Contributors</name>
+  <developer id="io.github.antux912012">
+    <name>Antonio De Gaetano</name>
   </developer>
-  <launchable type="desktop-id">io.github.belfalas.Belfalas.desktop</launchable>
+  <launchable type="desktop-id">io.github.Antux912012.Belfalas.desktop</launchable>
   <content_rating type="oars-1.1"/>
-  <url type="homepage">https://github.com/belfalas/belfalas</url>
+  <url type="homepage">https://github.com/Antux912012/Belfalas</url>
   <description>
     <p>
       Belfalas is a native GTK4 and Libadwaita presentation studio supporting
@@ -29,6 +29,11 @@
     <mediatype>application/x-spiceup</mediatype>
   </provides>
   <releases>
+    <release version="1.0.6" date="2026-12-04">
+      <description>
+        <p>Aligned Flathub/Flatpak reverse-DNS App ID (io.github.Antux912012.Belfalas) and developer metadata (Antonio De Gaetano).</p>
+      </description>
+    </release>
     <release version="1.0.5" date="2026-12-04">
       <description>
         <p>New vector SVG and high-resolution PNG application icon featuring the Belfalas coastal lighthouse slide deck.</p>
