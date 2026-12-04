@@ -29,6 +29,11 @@
     <mediatype>application/x-spiceup</mediatype>
   </provides>
   <releases>
+    <release version="1.0.5" date="2026-12-04">
+      <description>
+        <p>New vector SVG and high-resolution PNG application icon featuring the Belfalas coastal lighthouse slide deck.</p>
+      </description>
+    </release>
     <release version="1.0.4" date="2026-12-04">
       <description>
         <p>PowerPoint and Keynote parity improvements, compact mode for small screens, undoable inspector and keyboard nudge support, blackout/whiteout toggle sync, and canvas focus and layout fixes.</p>
