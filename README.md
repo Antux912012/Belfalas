@@ -45,6 +45,24 @@ PROJECT_DIR=/home/antonio/Projects/Belfalas /home/antonio/Projects/debian-vala-b
   ```bash
   flatpak-builder --user --disable-rofiles-fuse --force-clean --repo=repo build-flatpak io.github.Antux912012.Belfalas.yml
   ```
+- **Snap (Snapcraft / Snap Store, `strict` confinement on `core26`):**
+  ```bash
+  # Install from Snap Store (when published) or locally:
+  sudo snap install --dangerous belfalas_*.snap
+  ```
+  Build reproducibly in an `ubuntu:latest` Podman container:
+  ```bash
+  podman run --rm --network=host -v "$PWD:/workspace" -w /workspace \
+    localhost/ubuntu-snap-builder:latest snapcraft pack --destructive-mode
+  ```
+
+### Snapcraft & Snap Store Publishing Policy
+- **Confinement & Base**: Built on `core26` with `confinement: strict`, `grade: stable`, and `extensions: [gnome]` (no `classic` confinement).
+- **AppStream Metadata**: `adopt-info: belfalas` parses `io.github.Antux912012.Belfalas.metainfo.xml` and `.desktop` / vector SVG icons for Snap Store metadata and library linter compliance.
+- **Minimal Interfaces (`plugs`)**:
+  - `home` & `removable-media`: Open, save, and export `.belfalas`, `.pptx`/`.odp`, `.pdf`, and `.qmd`/`.tex` decks.
+  - `network`: Optional user-initiated Elrond AI queries (user-supplied API keys or local Ollama/vLLM/Amazon Ergo; zero telemetry).
+  - Display, OpenGL/Vulkan DRI, and desktop portals are provided automatically by the `gnome` extension.
 
 ## License & Credits
 

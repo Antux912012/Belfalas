@@ -1,0 +1,60 @@
+name: belfalas
+base: core26
+adopt-info: belfalas
+grade: stable
+confinement: strict
+contact: https://github.com/Antux912012/Belfalas/issues
+issues: https://github.com/Antux912012/Belfalas/issues
+source-code: https://github.com/Antux912012/Belfalas
+
+platforms:
+  amd64:
+
+apps:
+  belfalas:
+    command: usr/bin/io.github.Antux912012.Belfalas
+    common-id: io.github.Antux912012.Belfalas
+    extensions: [gnome]
+    plugs:
+      - home
+      - network
+      - removable-media
+
+parts:
+  belfalas:
+    plugin: meson
+    source: .
+    meson-parameters:
+      - --prefix=/usr
+      - --buildtype=release
+    parse-info:
+      - usr/share/metainfo/io.github.Antux912012.Belfalas.metainfo.xml
+    build-packages:
+      - desktop-file-utils
+      - gettext
+      - libadwaita-1-dev
+      - libarchive-dev
+      - libcairo2-dev
+      - libcmark-gfm-dev
+      - libcmark-gfm-extensions-dev
+      - libgee-0.8-dev
+      - libglib2.0-dev
+      - libgtk-4-dev
+      - libgtksourceview-5-dev
+      - libjson-glib-dev
+      - libpango1.0-dev
+      - libpoppler-glib-dev
+      - libsoup-3.0-dev
+      - libwebkitgtk-6.0-dev
+      - meson
+      - ninja-build
+      - pkg-config
+      - valac
+    stage-packages:
+      - libarchive13t64
+      - libcmark-gfm0.29.0.gfm.13
+      - libcmark-gfm-extensions0.29.0.gfm.13
+      - libgee-0.8-2
+      - libgtksourceview-5-0
+      - libpoppler-glib8t64
+      - libwebkitgtk-6.0-4
