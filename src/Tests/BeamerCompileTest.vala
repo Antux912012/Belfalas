@@ -71,5 +71,46 @@ int main (string[] args) {
         compiler.cleanup ();
     });
 
+    Test.add_func ("/beamer/compile-builtin-pdf", () => {
+        var pres = new Presentation (EngineKind.LATEX_BEAMER);
+        pres.beamer_deck.theme_id = "obsidian-studio";
+        pres.beamer_deck.tex_source = """\documentclass{beamer}
+\title{Native Beamer Deck}
+\author{Belfalas}
+\begin{document}
+\begin{frame}
+  \titlepage
+\end{frame}
+\section{Overview}
+\begin{frame}{Key Features}
+  \begin{itemize}
+    \item \textbf{Bold} and \textit{italic} text
+    \item \texttt{Monospace} code
+  \end{itemize}
+  \begin{block}{Summary}
+    Pure Vala Cairo/Pango PDF rendering.
+  \end{block}
+\end{frame}
+\end{document}
+""";
+
+        var compiler = new BeamerCompiler ();
+        var res = compiler.compile_builtin (pres);
+        assert (res.success);
+        assert (res.pdf_bytes != null);
+        unowned uint8[] raw = res.pdf_bytes.get_data ();
+        assert (raw.length > 5);
+        assert (raw[0] == '%' && raw[1] == 'P' && raw[2] == 'D' && raw[3] == 'F' && raw[4] == '-');
+
+        try {
+            var doc = new Poppler.Document.from_bytes (res.pdf_bytes, null);
+            assert (doc.get_n_pages () >= 2);
+        } catch (GLib.Error e) {
+            error ("Poppler failed to read built-in Beamer PDF: %s", e.message);
+        }
+
+        compiler.cleanup ();
+    });
+
     return Test.run ();
 }

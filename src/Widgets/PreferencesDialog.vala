@@ -213,6 +213,80 @@ namespace Belfalas.Widgets {
 
             studio_page.add (presenter_group);
             add (studio_page);
+
+            // Elrond AI Page
+            var ai_page = new Adw.PreferencesPage ();
+            ai_page.title = "Elrond AI";
+            ai_page.icon_name = "applications-science-symbolic";
+
+            var ai_group = new Adw.PreferencesGroup ();
+            ai_group.title = "Elrond AI Provider";
+            ai_group.description = "Configure a local or cloud AI model for slide drafting and speaker notes. API keys are stored locally with 0600 permissions.";
+
+            var ai = ElrondAiService.get_default ();
+            var all_providers = ElrondProvider.all ();
+            var provider_names = new Gtk.StringList (null);
+            uint active_idx = 0;
+            for (uint i = 0; i < all_providers.length; i++) {
+                provider_names.append (all_providers[i].get_display_name ());
+                if (all_providers[i] == ai.active_provider) {
+                    active_idx = i;
+                }
+            }
+
+            var provider_row = new Adw.ComboRow ();
+            provider_row.title = "Provider";
+            provider_row.model = provider_names;
+            provider_row.selected = active_idx;
+            ai_group.add (provider_row);
+
+            var model_row = new Adw.EntryRow ();
+            model_row.title = "Model";
+            ai_group.add (model_row);
+
+            var endpoint_row = new Adw.EntryRow ();
+            endpoint_row.title = "Endpoint URL";
+            ai_group.add (endpoint_row);
+
+            var api_key_row = new Adw.PasswordEntryRow ();
+            api_key_row.title = "API Key";
+            ai_group.add (api_key_row);
+
+            bool syncing_ai = false;
+            void load_provider_fields (ElrondProvider prov) {
+                syncing_ai = true;
+                var cfg = ai.get_config_for (prov);
+                model_row.text = cfg.model.strip ().length > 0 ? cfg.model : prov.get_default_model ();
+                endpoint_row.text = cfg.endpoint.strip ().length > 0 ? cfg.endpoint : prov.get_default_endpoint ();
+                api_key_row.text = cfg.api_key;
+                api_key_row.sensitive = prov.requires_api_key ();
+                syncing_ai = false;
+            }
+
+            void save_provider_fields () {
+                if (syncing_ai) return;
+                uint idx = provider_row.selected;
+                if (idx >= all_providers.length) return;
+                var prov = all_providers[idx];
+                ai.set_provider_config (prov, endpoint_row.text, model_row.text, api_key_row.text);
+            }
+
+            load_provider_fields (ai.active_provider);
+
+            provider_row.notify["selected"].connect (() => {
+                uint idx = provider_row.selected;
+                if (idx >= all_providers.length) return;
+                var prov = all_providers[idx];
+                ai.active_provider = prov;
+                load_provider_fields (prov);
+            });
+
+            model_row.changed.connect (() => save_provider_fields ());
+            endpoint_row.changed.connect (() => save_provider_fields ());
+            api_key_row.changed.connect (() => save_provider_fields ());
+
+            ai_page.add (ai_group);
+            add (ai_page);
         }
     }
 }

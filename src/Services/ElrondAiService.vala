@@ -1,0 +1,883 @@
+/* Copyright (c) 2026 Belfalas Contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+
+using Belfalas.Models;
+
+namespace Belfalas.Services {
+
+    public enum ElrondProvider {
+        OLLAMA,
+        LM_STUDIO,
+        LLAMA_CPP,
+        GEMINI,
+        CLAUDE,
+        OPENAI,
+        GROQ,
+        OPENROUTER,
+        GITHUB_MODELS,
+        CUSTOM;
+
+        public static ElrondProvider[] all () {
+            return {
+                OLLAMA,
+                LM_STUDIO,
+                LLAMA_CPP,
+                GEMINI,
+                CLAUDE,
+                OPENAI,
+                GROQ,
+                OPENROUTER,
+                GITHUB_MODELS,
+                CUSTOM
+            };
+        }
+
+        public string to_string_id () {
+            switch (this) {
+                case OLLAMA: return "ollama";
+                case LM_STUDIO: return "lm_studio";
+                case LLAMA_CPP: return "llama_cpp";
+                case GEMINI: return "gemini";
+                case CLAUDE: return "claude";
+                case OPENAI: return "openai";
+                case GROQ: return "groq";
+                case OPENROUTER: return "openrouter";
+                case GITHUB_MODELS: return "github_models";
+                case CUSTOM: return "custom";
+                default: return "ollama";
+            }
+        }
+
+        public static ElrondProvider from_string_id (string? id) {
+            if (id == null) return OLLAMA;
+            switch (id.strip ().down ()) {
+                case "ollama": return OLLAMA;
+                case "lm_studio":
+                case "lmstudio": return LM_STUDIO;
+                case "llama_cpp":
+                case "llamacpp": return LLAMA_CPP;
+                case "gemini": return GEMINI;
+                case "claude":
+                case "anthropic": return CLAUDE;
+                case "openai": return OPENAI;
+                case "groq": return GROQ;
+                case "openrouter": return OPENROUTER;
+                case "github_models": return GITHUB_MODELS;
+                case "custom": return CUSTOM;
+                default: return OLLAMA;
+            }
+        }
+
+        public string get_display_name () {
+            switch (this) {
+                case OLLAMA: return "Local (Ollama)";
+                case LM_STUDIO: return "Local (LM Studio)";
+                case LLAMA_CPP: return "Local (llama.cpp)";
+                case GEMINI: return "Google Gemini";
+                case CLAUDE: return "Anthropic Claude";
+                case OPENAI: return "OpenAI";
+                case GROQ: return "Groq";
+                case OPENROUTER: return "OpenRouter";
+                case GITHUB_MODELS: return "GitHub Models";
+                case CUSTOM: return "Custom OpenAI-Compatible";
+                default: return "Local (Ollama)";
+            }
+        }
+
+        public string get_default_endpoint () {
+            switch (this) {
+                case OLLAMA: return "http://localhost:11434/v1";
+                case LM_STUDIO: return "http://localhost:1234/v1";
+                case LLAMA_CPP: return "http://localhost:8080/v1";
+                case GEMINI: return "https://generativelanguage.googleapis.com/v1beta";
+                case CLAUDE: return "https://api.anthropic.com/v1";
+                case OPENAI: return "https://api.openai.com/v1";
+                case GROQ: return "https://api.groq.com/openai/v1";
+                case OPENROUTER: return "https://openrouter.ai/api/v1";
+                case GITHUB_MODELS: return "https://models.inference.ai.azure.com";
+                case CUSTOM: return "https://api.openai.com/v1";
+                default: return "http://localhost:11434/v1";
+            }
+        }
+
+        public string get_default_model () {
+            switch (this) {
+                case OLLAMA: return "qwen2.5-coder:latest";
+                case LM_STUDIO: return "default";
+                case LLAMA_CPP: return "default";
+                case GEMINI: return "gemini-2.5-flash";
+                case CLAUDE: return "claude-3-5-sonnet-20241022";
+                case OPENAI: return "gpt-4o";
+                case GROQ: return "llama-3.3-70b-versatile";
+                case OPENROUTER: return "meta-llama/llama-3.3-70b-instruct:free";
+                case GITHUB_MODELS: return "gpt-4o-mini";
+                case CUSTOM: return "gpt-4o";
+                default: return "qwen2.5-coder:latest";
+            }
+        }
+
+        public bool requires_api_key () {
+            switch (this) {
+                case OLLAMA:
+                case LM_STUDIO:
+                case LLAMA_CPP:
+                    return false;
+                default:
+                    return true;
+            }
+        }
+
+        public string? get_env_var_name () {
+            switch (this) {
+                case GEMINI: return "GEMINI_API_KEY";
+                case CLAUDE: return "ANTHROPIC_API_KEY";
+                case OPENAI: return "OPENAI_API_KEY";
+                case GROQ: return "GROQ_API_KEY";
+                case OPENROUTER: return "OPENROUTER_API_KEY";
+                case GITHUB_MODELS: return "GITHUB_TOKEN";
+                case CUSTOM: return "OPENAI_API_KEY";
+                default: return null;
+            }
+        }
+    }
+
+    public class ElrondProviderConfig : GLib.Object {
+        public string endpoint { get; set; default = ""; }
+        public string model { get; set; default = ""; }
+        public string api_key { get; set; default = ""; }
+    }
+
+    public class ElrondAiService : GLib.Object {
+        private static ElrondAiService? _instance = null;
+
+        private Soup.Session session;
+        private string config_file_path;
+        private Gee.HashMap<string, ElrondProviderConfig> providers;
+
+        private ElrondProvider _active_provider = ElrondProvider.OLLAMA;
+        public ElrondProvider active_provider {
+            get { return _active_provider; }
+            set {
+                if (_active_provider != value) {
+                    _active_provider = value;
+                    config_changed ();
+                    save ();
+                }
+            }
+        }
+
+        private double _temperature = 0.3;
+        public double temperature {
+            get { return _temperature; }
+            set {
+                if (_temperature != value) {
+                    _temperature = value;
+                    config_changed ();
+                    save ();
+                }
+            }
+        }
+
+        public signal void config_changed ();
+
+        public static ElrondAiService get_default () {
+            if (_instance == null) {
+                string dir = GLib.Path.build_filename (GLib.Environment.get_user_config_dir (), "belfalas");
+                _instance = new ElrondAiService.with_config_path (
+                    GLib.Path.build_filename (dir, "elrond-ai.ini")
+                );
+            }
+            return _instance;
+        }
+
+        public ElrondAiService.with_config_path (string config_path) {
+            this.config_file_path = config_path;
+            this.providers = new Gee.HashMap<string, ElrondProviderConfig> ();
+            this.session = new Soup.Session () {
+                timeout = 120
+            };
+            init_defaults ();
+            load ();
+        }
+
+        private void init_defaults () {
+            foreach (var prov in ElrondProvider.all ()) {
+                string id = prov.to_string_id ();
+                if (!providers.has_key (id)) {
+                    var cfg = new ElrondProviderConfig ();
+                    cfg.endpoint = prov.get_default_endpoint ();
+                    cfg.model = prov.get_default_model ();
+                    cfg.api_key = "";
+                    providers.set (id, cfg);
+                }
+            }
+        }
+
+        public ElrondProviderConfig get_config_for (ElrondProvider provider) {
+            string id = provider.to_string_id ();
+            if (!providers.has_key (id)) {
+                var cfg = new ElrondProviderConfig ();
+                cfg.endpoint = provider.get_default_endpoint ();
+                cfg.model = provider.get_default_model ();
+                providers.set (id, cfg);
+            }
+            return providers.get (id);
+        }
+
+        public string get_endpoint_for (ElrondProvider provider) {
+            var cfg = get_config_for (provider);
+            string ep = cfg.endpoint.strip ();
+            return ep.length > 0 ? ep : provider.get_default_endpoint ();
+        }
+
+        public string get_model_for (ElrondProvider provider) {
+            var cfg = get_config_for (provider);
+            string m = cfg.model.strip ();
+            return m.length > 0 ? m : provider.get_default_model ();
+        }
+
+        public string get_api_key_for (ElrondProvider provider) {
+            var cfg = get_config_for (provider);
+            if (cfg.api_key.strip ().length > 0) {
+                return cfg.api_key.strip ();
+            }
+            string? env_var = provider.get_env_var_name ();
+            if (env_var != null) {
+                string? val = GLib.Environment.get_variable (env_var);
+                if (val != null && val.strip ().length > 0) {
+                    return val.strip ();
+                }
+            }
+            if (provider == ElrondProvider.GEMINI) {
+                string? gval = GLib.Environment.get_variable ("GOOGLE_API_KEY");
+                if (gval != null && gval.strip ().length > 0) {
+                    return gval.strip ();
+                }
+            }
+            return "";
+        }
+
+        public void set_provider_config (
+            ElrondProvider provider,
+            string endpoint,
+            string model,
+            string api_key
+        ) {
+            var cfg = get_config_for (provider);
+            cfg.endpoint = endpoint.strip ();
+            cfg.model = model.strip ();
+            cfg.api_key = api_key.strip ();
+            config_changed ();
+            save ();
+        }
+
+        public void load () {
+            if (!GLib.FileUtils.test (config_file_path, GLib.FileTest.EXISTS)) {
+                return;
+            }
+            var kf = new GLib.KeyFile ();
+            try {
+                kf.load_from_file (config_file_path, GLib.KeyFileFlags.NONE);
+                if (kf.has_group ("general")) {
+                    if (kf.has_key ("general", "active_provider")) {
+                        _active_provider = ElrondProvider.from_string_id (
+                            kf.get_string ("general", "active_provider")
+                        );
+                    }
+                    if (kf.has_key ("general", "temperature")) {
+                        _temperature = kf.get_double ("general", "temperature");
+                    }
+                }
+                foreach (var prov in ElrondProvider.all ()) {
+                    string group = "provider:" + prov.to_string_id ();
+                    if (!kf.has_group (group)) continue;
+                    var cfg = get_config_for (prov);
+                    if (kf.has_key (group, "endpoint")) {
+                        cfg.endpoint = kf.get_string (group, "endpoint");
+                    }
+                    if (kf.has_key (group, "model")) {
+                        cfg.model = kf.get_string (group, "model");
+                    }
+                    if (kf.has_key (group, "api_key")) {
+                        cfg.api_key = kf.get_string (group, "api_key");
+                    }
+                }
+            } catch (GLib.Error e) {
+                GLib.warning ("Failed to load Elrond AI config: %s", e.message);
+            }
+        }
+
+        public void save () {
+            var kf = new GLib.KeyFile ();
+            kf.set_string ("general", "active_provider", _active_provider.to_string_id ());
+            kf.set_double ("general", "temperature", _temperature);
+
+            foreach (var prov in ElrondProvider.all ()) {
+                var cfg = get_config_for (prov);
+                string group = "provider:" + prov.to_string_id ();
+                kf.set_string (group, "endpoint", cfg.endpoint);
+                kf.set_string (group, "model", cfg.model);
+                kf.set_string (group, "api_key", cfg.api_key);
+            }
+
+            try {
+                string parent_dir = GLib.Path.get_dirname (config_file_path);
+                GLib.DirUtils.create_with_parents (parent_dir, 0700);
+                GLib.FileUtils.set_contents (config_file_path, kf.to_data ());
+
+                var gfile = GLib.File.new_for_path (config_file_path);
+                gfile.set_attribute_uint32 (
+                    GLib.FileAttribute.UNIX_MODE,
+                    0600,
+                    GLib.FileQueryInfoFlags.NONE,
+                    null
+                );
+            } catch (GLib.Error e) {
+                GLib.warning ("Failed to save Elrond AI config: %s", e.message);
+            }
+        }
+
+        public static bool is_local_url (string url) {
+            string lower = url.strip ().down ();
+            return lower.has_prefix ("http://localhost")
+                || lower.has_prefix ("https://localhost")
+                || lower.has_prefix ("http://127.0.0.1")
+                || lower.has_prefix ("https://127.0.0.1")
+                || lower.has_prefix ("http://[::1]")
+                || lower.has_prefix ("https://[::1]");
+        }
+
+        public static string normalize_endpoint (string base_url, string path) {
+            string clean = base_url.strip ();
+            while (clean.has_suffix ("/")) {
+                clean = clean.substring (0, clean.length - 1);
+            }
+            if (clean.has_suffix (path)) {
+                return clean;
+            }
+            return clean + path;
+        }
+
+        public static string build_gemini_url (string base_url, string model) {
+            string clean = base_url.strip ();
+            while (clean.has_suffix ("/")) {
+                clean = clean.substring (0, clean.length - 1);
+            }
+            if (clean.has_suffix ("/openai")) {
+                clean = clean.substring (0, clean.length - "/openai".length);
+            }
+            string clean_model = model.strip ();
+            if (clean_model.has_prefix ("models/")) {
+                clean_model = clean_model.substring ("models/".length);
+            }
+            return "%s/models/%s:generateContent".printf (clean, clean_model);
+        }
+
+        public async string chat_completion_async (
+            string system_prompt,
+            string user_prompt,
+            GLib.Cancellable? cancellable = null
+        ) throws GLib.Error {
+            var provider = active_provider;
+            string endpoint = get_endpoint_for (provider);
+            string model = get_model_for (provider);
+            string key = get_api_key_for (provider);
+
+            if (!is_local_url (endpoint) && !endpoint.down ().has_prefix ("https://")) {
+                throw new GLib.IOError.PERMISSION_DENIED (
+                    "Refusing to send credentials over unencrypted HTTP to non-local endpoint '%s'. Use https://.".printf (endpoint)
+                );
+            }
+
+            if (provider.requires_api_key () && key.length == 0) {
+                string env_hint = provider.get_env_var_name () ?? "API key";
+                throw new GLib.IOError.NOT_INITIALIZED (
+                    "No API key configured for %s. Add your key in Preferences → Elrond AI or set %s.".printf (
+                        provider.get_display_name (),
+                        env_hint
+                    )
+                );
+            }
+
+            string target_url;
+            string json_payload;
+            if (provider == ElrondProvider.CLAUDE) {
+                target_url = normalize_endpoint (endpoint, "/messages");
+                json_payload = build_anthropic_payload (model, _temperature, system_prompt, user_prompt);
+            } else if (provider == ElrondProvider.GEMINI) {
+                target_url = build_gemini_url (endpoint, model);
+                json_payload = build_gemini_payload (_temperature, system_prompt, user_prompt);
+            } else {
+                target_url = normalize_endpoint (endpoint, "/chat/completions");
+                json_payload = build_openai_payload (model, _temperature, system_prompt, user_prompt);
+            }
+
+            var msg = new Soup.Message ("POST", target_url);
+            msg.set_request_body_from_bytes ("application/json", new GLib.Bytes (json_payload.data));
+
+            if (provider == ElrondProvider.CLAUDE) {
+                msg.request_headers.append ("x-api-key", key);
+                msg.request_headers.append ("anthropic-version", "2023-06-01");
+            } else if (provider == ElrondProvider.GEMINI) {
+                msg.request_headers.append ("x-goog-api-key", key);
+            } else if (key.length > 0) {
+                msg.request_headers.append ("Authorization", "Bearer " + key);
+            }
+
+            var bytes = yield session.send_and_read_async (msg, GLib.Priority.DEFAULT, cancellable);
+            if (bytes == null) {
+                throw new GLib.IOError.FAILED ("No response received from %s.".printf (provider.get_display_name ()));
+            }
+
+            unowned uint8[] raw = bytes.get_data ();
+            string response_str = ((string) raw).make_valid ((ssize_t) raw.length);
+
+            if (msg.status_code < 200 || msg.status_code >= 300) {
+                throw new GLib.IOError.FAILED (
+                    parse_error_response (response_str, msg.status_code, msg.reason_phrase, provider)
+                );
+            }
+
+            if (provider == ElrondProvider.CLAUDE) {
+                return parse_anthropic_response (response_str);
+            } else if (provider == ElrondProvider.GEMINI) {
+                return parse_gemini_response (response_str);
+            }
+            return parse_openai_response (response_str);
+        }
+
+        public static string build_openai_payload (
+            string model,
+            double temperature,
+            string system_prompt,
+            string user_prompt
+        ) {
+            var builder = new Json.Builder ();
+            builder.begin_object ();
+            builder.set_member_name ("model");
+            builder.add_string_value (model);
+            builder.set_member_name ("temperature");
+            builder.add_double_value (temperature);
+            builder.set_member_name ("messages");
+            builder.begin_array ();
+
+            if (system_prompt.strip ().length > 0) {
+                builder.begin_object ();
+                builder.set_member_name ("role");
+                builder.add_string_value ("system");
+                builder.set_member_name ("content");
+                builder.add_string_value (system_prompt);
+                builder.end_object ();
+            }
+
+            builder.begin_object ();
+            builder.set_member_name ("role");
+            builder.add_string_value ("user");
+            builder.set_member_name ("content");
+            builder.add_string_value (user_prompt);
+            builder.end_object ();
+
+            builder.end_array ();
+            builder.end_object ();
+
+            var gen = new Json.Generator ();
+            gen.set_root (builder.get_root ());
+            return gen.to_data (null);
+        }
+
+        public static string build_anthropic_payload (
+            string model,
+            double temperature,
+            string system_prompt,
+            string user_prompt
+        ) {
+            var builder = new Json.Builder ();
+            builder.begin_object ();
+            builder.set_member_name ("model");
+            builder.add_string_value (model);
+            builder.set_member_name ("max_tokens");
+            builder.add_int_value (4096);
+            builder.set_member_name ("temperature");
+            builder.add_double_value (temperature);
+
+            if (system_prompt.strip ().length > 0) {
+                builder.set_member_name ("system");
+                builder.add_string_value (system_prompt);
+            }
+
+            builder.set_member_name ("messages");
+            builder.begin_array ();
+            builder.begin_object ();
+            builder.set_member_name ("role");
+            builder.add_string_value ("user");
+            builder.set_member_name ("content");
+            builder.add_string_value (user_prompt);
+            builder.end_object ();
+            builder.end_array ();
+            builder.end_object ();
+
+            var gen = new Json.Generator ();
+            gen.set_root (builder.get_root ());
+            return gen.to_data (null);
+        }
+
+        public static string build_gemini_payload (
+            double temperature,
+            string system_prompt,
+            string user_prompt
+        ) {
+            var builder = new Json.Builder ();
+            builder.begin_object ();
+
+            if (system_prompt.strip ().length > 0) {
+                builder.set_member_name ("systemInstruction");
+                builder.begin_object ();
+                builder.set_member_name ("parts");
+                builder.begin_array ();
+                builder.begin_object ();
+                builder.set_member_name ("text");
+                builder.add_string_value (system_prompt);
+                builder.end_object ();
+                builder.end_array ();
+                builder.end_object ();
+            }
+
+            builder.set_member_name ("contents");
+            builder.begin_array ();
+            builder.begin_object ();
+            builder.set_member_name ("role");
+            builder.add_string_value ("user");
+            builder.set_member_name ("parts");
+            builder.begin_array ();
+            builder.begin_object ();
+            builder.set_member_name ("text");
+            builder.add_string_value (user_prompt);
+            builder.end_object ();
+            builder.end_array ();
+            builder.end_object ();
+            builder.end_array ();
+
+            builder.set_member_name ("generationConfig");
+            builder.begin_object ();
+            builder.set_member_name ("temperature");
+            builder.add_double_value (temperature);
+            builder.end_object ();
+
+            builder.end_object ();
+
+            var gen = new Json.Generator ();
+            gen.set_root (builder.get_root ());
+            return gen.to_data (null);
+        }
+
+        public static string parse_openai_response (string response_str) throws GLib.Error {
+            var parser = new Json.Parser ();
+            parser.load_from_data (response_str, -1);
+            var root = parser.get_root ();
+            if (root == null || root.get_node_type () != Json.NodeType.OBJECT) {
+                throw new GLib.IOError.INVALID_DATA ("OpenAI response is not a JSON object.");
+            }
+            var obj = root.get_object ();
+            if (!obj.has_member ("choices")) {
+                if (obj.has_member ("error")) {
+                    throw new GLib.IOError.FAILED (extract_error_message (obj.get_object_member ("error")));
+                }
+                throw new GLib.IOError.INVALID_DATA ("No 'choices' array in OpenAI response.");
+            }
+            var choices = obj.get_array_member ("choices");
+            if (choices.get_length () == 0) return "";
+            var first = choices.get_object_element (0);
+            if (first.has_member ("message")) {
+                var msg_obj = first.get_object_member ("message");
+                if (msg_obj.has_member ("content") && !msg_obj.get_null_member ("content")) {
+                    return msg_obj.get_string_member ("content") ?? "";
+                }
+            } else if (first.has_member ("text") && !first.get_null_member ("text")) {
+                return first.get_string_member ("text") ?? "";
+            }
+            return "";
+        }
+
+        public static string parse_anthropic_response (string response_str) throws GLib.Error {
+            var parser = new Json.Parser ();
+            parser.load_from_data (response_str, -1);
+            var root = parser.get_root ();
+            if (root == null || root.get_node_type () != Json.NodeType.OBJECT) {
+                throw new GLib.IOError.INVALID_DATA ("Anthropic response is not a JSON object.");
+            }
+            var obj = root.get_object ();
+            if (!obj.has_member ("content")) {
+                if (obj.has_member ("error")) {
+                    throw new GLib.IOError.FAILED (extract_error_message (obj.get_object_member ("error")));
+                }
+                throw new GLib.IOError.INVALID_DATA ("No 'content' array in Anthropic response.");
+            }
+            var content = obj.get_array_member ("content");
+            var sb = new GLib.StringBuilder ();
+            for (uint i = 0; i < content.get_length (); i++) {
+                var block = content.get_object_element (i);
+                string t = block.has_member ("type") ? block.get_string_member ("type") : "";
+                if (t == "text" && block.has_member ("text") && !block.get_null_member ("text")) {
+                    sb.append (block.get_string_member ("text"));
+                }
+            }
+            return sb.str;
+        }
+
+        public static string parse_gemini_response (string response_str) throws GLib.Error {
+            var parser = new Json.Parser ();
+            parser.load_from_data (response_str, -1);
+            var root = parser.get_root ();
+            if (root == null || root.get_node_type () != Json.NodeType.OBJECT) {
+                throw new GLib.IOError.INVALID_DATA ("Gemini response is not a JSON object.");
+            }
+            var obj = root.get_object ();
+            if (!obj.has_member ("candidates")) {
+                if (obj.has_member ("error")) {
+                    throw new GLib.IOError.FAILED (extract_error_message (obj.get_object_member ("error")));
+                }
+                throw new GLib.IOError.INVALID_DATA ("No 'candidates' array in Gemini response.");
+            }
+            var candidates = obj.get_array_member ("candidates");
+            if (candidates.get_length () == 0) return "";
+            var first = candidates.get_object_element (0);
+            if (!first.has_member ("content")) return "";
+            var content = first.get_object_member ("content");
+            if (!content.has_member ("parts")) return "";
+            var parts = content.get_array_member ("parts");
+            var sb = new GLib.StringBuilder ();
+            for (uint i = 0; i < parts.get_length (); i++) {
+                var part = parts.get_object_element (i);
+                if (part.has_member ("text") && !part.get_null_member ("text")) {
+                    sb.append (part.get_string_member ("text"));
+                }
+            }
+            return sb.str;
+        }
+
+        private static string extract_error_message (Json.Object err_obj) {
+            if (err_obj.has_member ("message") && !err_obj.get_null_member ("message")) {
+                return err_obj.get_string_member ("message") ?? "Unknown API error";
+            }
+            return "Unknown API error";
+        }
+
+        private static string parse_error_response (
+            string body,
+            uint status_code,
+            string reason,
+            ElrondProvider provider
+        ) {
+            string detail = "";
+            try {
+                var parser = new Json.Parser ();
+                parser.load_from_data (body, -1);
+                var root = parser.get_root ();
+                if (root != null && root.get_node_type () == Json.NodeType.OBJECT) {
+                    var obj = root.get_object ();
+                    if (obj.has_member ("error")) {
+                        var err_node = obj.get_member ("error");
+                        if (err_node.get_node_type () == Json.NodeType.OBJECT) {
+                            detail = extract_error_message (err_node.get_object ());
+                        } else if (err_node.get_node_type () == Json.NodeType.VALUE) {
+                            detail = err_node.get_string () ?? "";
+                        }
+                    } else if (obj.has_member ("message") && !obj.get_null_member ("message")) {
+                        detail = obj.get_string_member ("message") ?? "";
+                    }
+                }
+            } catch (GLib.Error e) {
+                if (body.strip ().length > 0 && body.length < 200) {
+                    detail = body.strip ();
+                }
+            }
+
+            if (detail.length > 0) {
+                return "%s Error (HTTP %u): %s".printf (provider.get_display_name (), status_code, detail);
+            }
+            return "%s Error (HTTP %u: %s)".printf (provider.get_display_name (), status_code, reason);
+        }
+
+        public static string build_slide_draft_prompt (
+            Presentation pres,
+            SlideModel? slide,
+            string topic
+        ) {
+            var sb = new GLib.StringBuilder ();
+            sb.append_printf ("Presentation Title: %s\n", pres.title);
+            sb.append_printf ("Authoring Engine: %s\n", pres.engine.display_name ());
+
+            string context = extract_slide_context (pres, slide);
+            if (context.length > 0) {
+                sb.append ("\nCurrent Slide Context:\n");
+                sb.append (context);
+                sb.append ("\n");
+            }
+
+            sb.append ("\nTask: Draft concise, presentation-ready slide content for the following topic.\n");
+            if (pres.engine == EngineKind.CANVAS) {
+                sb.append ("Format as plain text with a clear title on the first line followed by 3-5 concise bullet points (using '• '). Do not wrap in markdown code fences.\n");
+            } else if (pres.engine == EngineKind.WEB_MARKDOWN) {
+                sb.append ("Format as a single Markdown slide starting with '## Title' followed by concise bullet points. Do not include '---' slide separators or code fences.\n");
+            } else {
+                sb.append ("Format as a LaTeX Beamer frame (\\begin{frame}{Title} ... \\end{frame}) with concise itemize bullets. Do not wrap in markdown code fences.\n");
+            }
+
+            if (topic.strip ().length > 0) {
+                sb.append_printf ("\nTopic / Instructions: %s\n", topic.strip ());
+            }
+            return sb.str;
+        }
+
+        public static string build_speaker_notes_prompt (
+            Presentation pres,
+            SlideModel? slide,
+            string extra_instructions = ""
+        ) {
+            var sb = new GLib.StringBuilder ();
+            sb.append_printf ("Presentation Title: %s\n", pres.title);
+            string context = extract_slide_context (pres, slide);
+            if (context.length > 0) {
+                sb.append ("\nSlide Content:\n");
+                sb.append (context);
+                sb.append ("\n");
+            }
+            sb.append ("\nTask: Write clear, natural speaker notes (2-4 sentences) for the presenter to say while showing this slide.\n");
+            if (extra_instructions.strip ().length > 0) {
+                sb.append_printf ("\nAdditional focus: %s\n", extra_instructions.strip ());
+            }
+            return sb.str;
+        }
+
+        public static string build_refine_prompt (
+            Presentation pres,
+            SlideModel? slide,
+            string instruction
+        ) {
+            var sb = new GLib.StringBuilder ();
+            sb.append_printf ("Presentation Title: %s\n", pres.title);
+            sb.append_printf ("Authoring Engine: %s\n", pres.engine.display_name ());
+            string context = extract_slide_context (pres, slide);
+            if (context.length > 0) {
+                sb.append ("\nCurrent Content:\n");
+                sb.append (context);
+                sb.append ("\n");
+            }
+            sb.append ("\nTask: Refine and tighten the slide content for clarity, punchiness, and visual scannability.\n");
+            if (instruction.strip ().length > 0) {
+                sb.append_printf ("\nRefinement goal: %s\n", instruction.strip ());
+            }
+            return sb.str;
+        }
+
+        private static string extract_slide_context (Presentation pres, SlideModel? slide) {
+            var sb = new GLib.StringBuilder ();
+            if (pres.engine == EngineKind.CANVAS && slide != null) {
+                foreach (var item in slide.items) {
+                    if (item.item_type == CanvasItemType.TEXT && item.text.strip ().length > 0) {
+                        sb.append (item.text.strip ());
+                        sb.append ("\n");
+                    }
+                }
+            } else if (pres.engine == EngineKind.WEB_MARKDOWN && pres.web_deck != null) {
+                string md = pres.web_deck.markdown_source.strip ();
+                if (md.length > 0) {
+                    sb.append (md.length > 1500 ? md.substring (0, 1500) : md);
+                }
+            } else if (pres.engine == EngineKind.LATEX_BEAMER && pres.beamer_deck != null) {
+                string tex = pres.beamer_deck.tex_source.strip ();
+                if (tex.length > 0) {
+                    sb.append (tex.length > 1500 ? tex.substring (0, 1500) : tex);
+                }
+            }
+            return sb.str.strip ();
+        }
+
+        public static void apply_ai_response_to_presentation (
+            Presentation pres,
+            SlideModel? slide,
+            string response,
+            HistoryManager? history = null
+        ) {
+            string clean = response.strip ();
+            if (clean.length == 0) return;
+
+            if (pres.engine == EngineKind.CANVAS) {
+                SlideModel? target = slide;
+                if (target == null && pres.slides.size > 0) {
+                    int idx = pres.current_slide_index.clamp (0, pres.slides.size - 1);
+                    target = pres.slides[idx];
+                }
+                if (target == null) {
+                    target = new SlideModel ();
+                    pres.slides.add (target);
+                }
+
+                var theme = ThemePreset.get_by_id (pres.theme_id);
+                var item = new CanvasItemModel (CanvasItemType.TEXT);
+                item.x = 120.0;
+                item.y = 220.0;
+                item.width = 1680.0;
+                item.height = 640.0;
+                item.text = clean;
+                item.font_family = theme.font_body;
+                item.font_size = 30;
+                item.color = theme.fg;
+
+                if (history != null) {
+                    history.push_and_execute (new AddItemCommand (target, item));
+                } else {
+                    target.items.add (item);
+                }
+                pres.dirty = true;
+            } else if (pres.engine == EngineKind.WEB_MARKDOWN && pres.web_deck != null) {
+                string existing = pres.web_deck.markdown_source.strip ();
+                if (existing.length > 0) {
+                    pres.web_deck.markdown_source = existing + "\n\n---\n\n" + clean + "\n";
+                } else {
+                    pres.web_deck.markdown_source = clean + "\n";
+                }
+                pres.dirty = true;
+            } else if (pres.engine == EngineKind.LATEX_BEAMER && pres.beamer_deck != null) {
+                string frame_block = clean;
+                if (!frame_block.contains ("\\begin{frame}")) {
+                    frame_block = "\\begin{frame}{AI Draft}\n" + frame_block + "\n\\end{frame}";
+                }
+                string tex = pres.beamer_deck.tex_source;
+                int end_doc_idx = tex.last_index_of ("\\end{document}");
+                if (end_doc_idx >= 0) {
+                    string before = tex.substring (0, end_doc_idx).chomp ();
+                    string after = tex.substring (end_doc_idx);
+                    pres.beamer_deck.tex_source = before + "\n\n" + frame_block + "\n\n" + after;
+                } else {
+                    pres.beamer_deck.tex_source = tex.chomp () + "\n\n" + frame_block + "\n";
+                }
+                pres.dirty = true;
+            }
+        }
+
+        public static void apply_ai_notes_to_presentation (
+            Presentation pres,
+            SlideModel? slide,
+            string response
+        ) {
+            string clean = response.strip ();
+            if (clean.length == 0) return;
+
+            if (pres.engine == EngineKind.CANVAS) {
+                SlideModel? target = slide;
+                if (target == null && pres.slides.size > 0) {
+                    int idx = pres.current_slide_index.clamp (0, pres.slides.size - 1);
+                    target = pres.slides[idx];
+                }
+                if (target != null) {
+                    target.notes = clean;
+                    pres.dirty = true;
+                }
+            } else if (pres.engine == EngineKind.LATEX_BEAMER && pres.beamer_deck != null) {
+                pres.beamer_deck.per_page_notes[pres.preview_slide_index] = clean;
+                pres.dirty = true;
+            }
+        }
+    }
+}

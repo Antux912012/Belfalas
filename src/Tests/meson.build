@@ -12,6 +12,7 @@ tests = [
     ['markdown-renderer-test', 'MarkdownRendererTest.vala'],
     ['clock-format-test', 'ClockFormatTest.vala'],
     ['beamer-log-parser-test', 'BeamerLogParserTest.vala'],
+    ['elrond-ai-test', 'ElrondAiTest.vala'],
 ]
 
 foreach t : tests

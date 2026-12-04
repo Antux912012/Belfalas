@@ -129,27 +129,19 @@ namespace Belfalas.Widgets {
             group.add (core_row);
 
             tex_row = new Adw.ActionRow ();
-            tex_row.title = "LaTeX Beamer Compiler (pdflatex)";
+            tex_row.title = "LaTeX Beamer PDF Engine";
             string? pdflatex_bin = BeamerCompiler.find_pdflatex ();
             bool has_tex = (pdflatex_bin != null && pdflatex_bin.length > 0);
-            if (has_tex) {
-                tex_row.subtitle = "Detected and ready for live Beamer compilation";
-            } else if (BeamerCompiler.is_flatpak ()) {
-                tex_row.subtitle = "Optional: install io.github.Antux912012.Belfalas.Extension.TeXLive (offline Beamer PDFs still work)";
-            } else {
-                tex_row.subtitle = "Optional: install texlive-latex-recommended & texlive-pictures";
-            }
-            tex_row.add_suffix (make_status_pill (has_tex, "Detected", "Optional"));
+            tex_row.subtitle = has_tex
+                ? "Built-in Beamer PDF engine + system pdflatex ready"
+                : "Built-in native Beamer-to-PDF engine ready (no external TeX required)";
+            tex_row.add_suffix (make_status_pill (true, "Ready", "Ready"));
             group.add (tex_row);
 
             office_row = new Adw.ActionRow ();
-            office_row.title = "Legacy .ppt Binary Converter (LibreOffice)";
-            string? soffice_bin = Environment.find_program_in_path ("soffice");
-            bool has_office = (soffice_bin != null && soffice_bin.length > 0);
-            office_row.subtitle = has_office
-                ? "Detected: legacy .ppt import/export enabled"
-                : "Optional: .odp, .pptx, and .key work natively without LibreOffice";
-            office_row.add_suffix (make_status_pill (has_office, "Detected", "Optional"));
+            office_row.title = "Office Interop (.odp, .pptx, .ppt, .key)";
+            office_row.subtitle = "Native built-in import and export ready without external tools";
+            office_row.add_suffix (make_status_pill (true, "Ready", "Ready"));
             group.add (office_row);
 
             box.append (group);

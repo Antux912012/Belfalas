@@ -130,6 +130,10 @@ namespace Belfalas {
             });
             add_action (present_act);
 
+            var elrond_act = new GLib.SimpleAction ("elrond-ai", null);
+            elrond_act.activate.connect (() => show_elrond_assistant ());
+            add_action (elrond_act);
+
             var app = application as Gtk.Application;
             if (app != null) {
                 app.set_accels_for_action ("win.new", { "<Control>n" });
@@ -139,6 +143,7 @@ namespace Belfalas {
                 app.set_accels_for_action ("win.undo", { "<Control>z" });
                 app.set_accels_for_action ("win.redo", { "<Control><Shift>z", "<Control>y" });
                 app.set_accels_for_action ("win.present", { "F5" });
+                app.set_accels_for_action ("win.elrond-ai", { "<Control>i" });
             }
         }
 
@@ -208,6 +213,15 @@ namespace Belfalas {
             notes_toggle_btn.tooltip_text = "Toggle Speaker Notes";
             notes_toggle_btn.visible = false;
             header.pack_end (notes_toggle_btn);
+
+            var elrond_icon = new Gtk.Image.from_resource ("/io/github/Antux912012/Belfalas/icons/ai-elrond.png");
+            elrond_icon.pixel_size = 18;
+            var elrond_btn = new Gtk.Button ();
+            elrond_btn.child = elrond_icon;
+            elrond_btn.add_css_class ("flat");
+            elrond_btn.tooltip_text = "Elrond AI Assistant (Ctrl+I)";
+            elrond_btn.action_name = "win.elrond-ai";
+            header.pack_end (elrond_btn);
 
             present_btn = new Gtk.Button.with_label ("Present");
             present_btn.add_css_class ("suggested-action");
@@ -380,6 +394,47 @@ namespace Belfalas {
 
         public void notify_editor_settings_changed () {
             editor_settings_changed ();
+        }
+
+        public void show_elrond_assistant () {
+            SlideModel? cur_slide = null;
+            if (presentation != null &&
+                presentation.current_slide_index >= 0 &&
+                presentation.current_slide_index < presentation.slides.size) {
+                cur_slide = presentation.slides[presentation.current_slide_index];
+            }
+
+            var dialog = new ElrondAssistantDialog (presentation, cur_slide, history);
+            dialog.applied_to_slide.connect ((is_notes) => {
+                if (presentation == null) return;
+                mark_dirty ();
+                if (is_notes) {
+                    if (presentation.engine == EngineKind.CANVAS && cur_slide != null) {
+                        notes_bar.set_notes (cur_slide.notes);
+                    } else if (presentation.engine == EngineKind.LATEX_BEAMER && presentation.beamer_deck != null) {
+                        string note = presentation.beamer_deck.per_page_notes.has_key (presentation.preview_slide_index)
+                            ? presentation.beamer_deck.per_page_notes[presentation.preview_slide_index]
+                            : "";
+                        notes_bar.set_notes (note);
+                    }
+                    show_toast ("Applied AI speaker notes");
+                } else {
+                    slide_sidebar.refresh ();
+                    if (presentation.engine == EngineKind.CANVAS) {
+                        slide_selection_changed (presentation.current_slide_index);
+                    } else {
+                        presentation_loaded (presentation);
+                    }
+                    show_toast ("Inserted AI content into slide");
+                }
+            });
+            dialog.open_preferences_requested.connect (() => {
+                var app = application as Application;
+                if (app != null) {
+                    app.show_preferences_dialog ();
+                }
+            });
+            dialog.present (this);
         }
 
         private void update_undo_redo_ui () {

@@ -31,6 +31,7 @@ core_sources = files (
     'Services/HistoryManager.vala',
     'Services/ThemeProjector.vala',
     'Services/MarkdownRenderer.vala',
+    'Services/ElrondAiService.vala',
     'Engines/Beamer/BeamerLogParser.vala',
 )
 
@@ -40,6 +41,7 @@ core_deps = [
     gio_dep,
     gee_dep,
     json_glib_dep,
+    soup_dep,
     archive_dep,
     cmark_gfm_dep,
     cmark_gfm_ext_dep,
@@ -117,6 +119,7 @@ app_sources = files (
     'Widgets/InspectorPanel.vala',
     'Widgets/PresenterNotesBar.vala',
     'Widgets/PreferencesDialog.vala',
+    'Widgets/ElrondAssistantDialog.vala',
     'Widgets/TourDialog.vala',
     'Widgets/AudienceWindow.vala',
     'Widgets/PresenterWindow.vala',

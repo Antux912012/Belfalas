@@ -9,7 +9,6 @@ namespace Belfalas.Engines.Beamer {
 
     public class BeamerStudioView : Gtk.Box {
         private Gtk.Paned paned;
-        private Adw.Banner missing_tex_banner;
         private Adw.Banner untrusted_banner;
         private Adw.Banner error_banner;
         private Gtk.Button compile_btn;
@@ -55,14 +54,6 @@ namespace Belfalas.Engines.Beamer {
             var left_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
             left_box.hexpand = true;
             left_box.vexpand = true;
-
-            missing_tex_banner = new Adw.Banner (
-                BeamerCompiler.is_flatpak ()
-                    ? "LaTeX (pdflatex) not found. Install the TeX Live Flatpak extension to compile Beamer decks."
-                    : "LaTeX (pdflatex) not found in PATH. Install texlive-latex-base to compile Beamer decks."
-            );
-            missing_tex_banner.revealed = (BeamerCompiler.find_pdflatex () == null);
-            left_box.append (missing_tex_banner);
 
             untrusted_banner = new Adw.Banner ("External Beamer deck — auto-compile disabled for safety.");
             untrusted_banner.button_label = "Compile";
@@ -258,11 +249,6 @@ namespace Belfalas.Engines.Beamer {
 
         public void compile_now () {
             if (presentation == null || presentation.beamer_deck == null) return;
-            if (BeamerCompiler.find_pdflatex () == null) {
-                missing_tex_banner.revealed = true;
-                return;
-            }
-            missing_tex_banner.revealed = false;
 
             if (compile_cancellable != null) {
                 compile_cancellable.cancel ();

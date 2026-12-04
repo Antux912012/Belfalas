@@ -304,6 +304,7 @@ namespace Belfalas {
             add_shortcut_row (file_group, "Save As", "Ctrl+Shift+S");
             add_shortcut_row (file_group, "Undo", "Ctrl+Z");
             add_shortcut_row (file_group, "Redo", "Ctrl+Shift+Z");
+            add_shortcut_row (file_group, "Elrond AI Assistant", "Ctrl+I");
             add_shortcut_row (file_group, "Preferences", "Ctrl+,");
             add_shortcut_row (file_group, "Quit", "Ctrl+Q");
             page.add (file_group);
@@ -418,6 +419,12 @@ namespace Belfalas {
 
             if (!GLib.FileUtils.test ("/.flatpak-info", GLib.FileTest.EXISTS)) {
                 GLib.Environment.set_variable ("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1", false);
+            }
+            foreach (string arg in args) {
+                if (arg == "--smoke-test" || arg == "--smoke-test-canvas") {
+                    GLib.Environment.set_variable ("GSK_RENDERER", "cairo", false);
+                    break;
+                }
             }
             configure_legacy_renderer ();
             GtkSource.init ();

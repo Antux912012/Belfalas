@@ -491,7 +491,14 @@ namespace Belfalas.Services {
             var entries = new Gee.HashMap<string, GLib.Bytes> ();
             var order = new Gee.ArrayList<string> ();
 
-            int slide_count = (pres.engine == EngineKind.CANVAS) ? int.max (1, pres.slides.size) : 1;
+            Gee.ArrayList<Gee.ArrayList<string>>? non_canvas_slides = null;
+            int slide_count;
+            if (pres.engine == EngineKind.CANVAS) {
+                slide_count = int.max (1, pres.slides.size);
+            } else {
+                non_canvas_slides = extract_slides_text (pres);
+                slide_count = int.max (1, non_canvas_slides.size);
+            }
 
             var ct = new StringBuilder ();
             ct.append ("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\n");
@@ -611,6 +618,25 @@ namespace Belfalas.Services {
                                 sp_id++;
                             }
                         }
+                    }
+                } else if (non_canvas_slides != null && i < non_canvas_slides.size) {
+                    var texts = non_canvas_slides[i];
+                    int sp_id = 2;
+                    int64 cur_y = 600000;
+                    for (int t_idx = 0; t_idx < texts.size; t_idx++) {
+                        string txt_block = texts[t_idx];
+                        if (txt_block.strip ().length == 0) continue;
+                        int font_sz = (t_idx == 0) ? 3600 : 2000;
+                        int64 box_h = (t_idx == 0) ? 900000 : 4800000;
+                        var paras = new StringBuilder ();
+                        foreach (string line in txt_block.split ("\n")) {
+                            paras.append_printf ("<a:p><a:pPr algn=\"l\"/><a:r><a:rPr sz=\"%d\"><a:solidFill><a:srgbClr val=\"1E1F24\"/></a:solidFill></a:rPr><a:t>%s</a:t></a:r></a:p>",
+                                font_sz, GLib.Markup.escape_text (line));
+                        }
+                        sxml.append_printf ("<p:sp><p:nvSpPr><p:cNvPr id=\"%d\" name=\"Text%d\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"800000\" y=\"%lld\"/><a:ext cx=\"10592000\" cy=\"%lld\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>%s</p:txBody></p:sp>\n",
+                            sp_id, sp_id, cur_y, box_h, paras.str);
+                        sp_id++;
+                        cur_y += box_h + 200000;
                     }
                 }
                 sxml.append ("</p:spTree></p:cSld></p:sld>");
@@ -740,12 +766,12 @@ namespace Belfalas.Services {
             write_zip_entries (dest, order, entries);
         }
 
-        // ==================== LEGACY .PPT (VIA LIBREOFFICE IF AVAILABLE) ====================
+        // ==================== LEGACY .PPT (NATIVE OLE2 + OPTIONAL LIBREOFFICE) ====================
 
         public static Presentation import_ppt (GLib.File file) throws GLib.Error {
             string? soffice = Environment.find_program_in_path ("soffice");
-            if (soffice == null) {
-                throw new OfficeInteropError.TOOL_MISSING ("Legacy .ppt binary files require LibreOffice (soffice). Convert to .pptx or .odp for native import.");
+            if (soffice == null || FileUtils.test ("/.flatpak-info", FileTest.EXISTS)) {
+                return import_ppt_ole2 (file);
             }
             string workdir = DirUtils.mkdtemp (Path.build_filename (Environment.get_tmp_dir (), "belfalas-ppt-XXXXXX"));
             try {
@@ -756,6 +782,8 @@ namespace Belfalas.Services {
                 string stem = strip_ext (file.get_basename () ?? "deck");
                 var converted = GLib.File.new_for_path (Path.build_filename (workdir, stem + ".pptx"));
                 return import_pptx (converted);
+            } catch (GLib.Error e) {
+                return import_ppt_ole2 (file);
             } finally {
                 clean_dir (workdir);
             }
@@ -763,8 +791,9 @@ namespace Belfalas.Services {
 
         public static void export_ppt (Presentation pres, GLib.File dest) throws GLib.Error {
             string? soffice = Environment.find_program_in_path ("soffice");
-            if (soffice == null) {
-                throw new OfficeInteropError.TOOL_MISSING ("Legacy .ppt export requires LibreOffice (soffice). Export as .pptx or .odp natively instead.");
+            if (soffice == null || FileUtils.test ("/.flatpak-info", FileTest.EXISTS)) {
+                export_ppt_ole2 (pres, dest);
+                return;
             }
             string workdir = DirUtils.mkdtemp (Path.build_filename (Environment.get_tmp_dir (), "belfalas-ppt-out-XXXXXX"));
             try {
@@ -774,9 +803,697 @@ namespace Belfalas.Services {
                 proc.wait_check ();
                 var out_ppt = GLib.File.new_for_path (Path.build_filename (workdir, "deck.ppt"));
                 out_ppt.copy (dest, GLib.FileCopyFlags.OVERWRITE, null, null);
+            } catch (GLib.Error e) {
+                export_ppt_ole2 (pres, dest);
             } finally {
                 clean_dir (workdir);
             }
+        }
+
+        private static Gee.ArrayList<Gee.ArrayList<string>> extract_slides_text (Presentation pres) {
+            var slides = new Gee.ArrayList<Gee.ArrayList<string>> ();
+            if (pres.engine == EngineKind.CANVAS) {
+                foreach (var slide in pres.slides) {
+                    var list = new Gee.ArrayList<string> ();
+                    foreach (var item in slide.items) {
+                        if (item.item_type == CanvasItemType.TEXT && item.text.strip ().length > 0) {
+                            list.add (item.text);
+                        }
+                    }
+                    slides.add (list);
+                }
+            } else if (pres.engine == EngineKind.WEB_MARKDOWN && pres.web_deck != null) {
+                string md = pres.web_deck.markdown_source ?? "";
+                string[] parts = md.split ("\n---\n");
+                foreach (string part in parts) {
+                    var list = new Gee.ArrayList<string> ();
+                    var body = new StringBuilder ();
+                    foreach (string raw_line in part.split ("\n")) {
+                        string t = raw_line.strip ();
+                        if (t.length == 0 || t == "---") continue;
+                        if (t.has_prefix ("#")) {
+                            while (t.has_prefix ("#")) t = t.substring (1);
+                            t = t.strip ();
+                            if (list.size == 0 && t.length > 0) {
+                                list.add (t);
+                                continue;
+                            }
+                        }
+                        if (body.len > 0) body.append_c ('\n');
+                        body.append (t);
+                    }
+                    if (body.len > 0) list.add (body.str);
+                    if (list.size > 0) slides.add (list);
+                }
+            } else if (pres.engine == EngineKind.LATEX_BEAMER && pres.beamer_deck != null) {
+                string tex = pres.beamer_deck.tex_source ?? "";
+                int pos = 0;
+                while (true) {
+                    int start = tex.index_of ("\\begin{frame}", pos);
+                    if (start < 0) break;
+                    int end = tex.index_of ("\\end{frame}", start);
+                    if (end < 0) break;
+                    string chunk = tex.substring (start + "\\begin{frame}".length, end - (start + "\\begin{frame}".length));
+                    var list = new Gee.ArrayList<string> ();
+                    var body = new StringBuilder ();
+                    foreach (string raw_line in chunk.split ("\n")) {
+                        string t = raw_line.strip ();
+                        if (t.length == 0 || t.has_prefix ("%")) continue;
+                        if (t.has_prefix ("\\frametitle{") && t.has_suffix ("}")) {
+                            list.add (t.substring (12, t.length - 13));
+                            continue;
+                        }
+                        if (t.has_prefix ("{") && t.has_suffix ("}") && list.size == 0) {
+                            list.add (t.substring (1, t.length - 2));
+                            continue;
+                        }
+                        if (t.has_prefix ("\\begin{") || t.has_prefix ("\\end{") || t == "\\pause" || t == "\\titlepage" || t == "\\maketitle") {
+                            continue;
+                        }
+                        if (t.has_prefix ("\\item ")) {
+                            t = "• " + t.substring (6).strip ();
+                        }
+                        if (body.len > 0) body.append_c ('\n');
+                        body.append (t);
+                    }
+                    if (body.len > 0) list.add (body.str);
+                    if (list.size > 0) slides.add (list);
+                    pos = end + "\\end{frame}".length;
+                }
+            }
+            if (slides.size == 0) {
+                var fallback = new Gee.ArrayList<string> ();
+                fallback.add (pres.title.length > 0 ? pres.title : "Presentation");
+                slides.add (fallback);
+            }
+            return slides;
+        }
+
+        private static void buf_append_u16 (GLib.ByteArray buf, uint16 v) {
+            uint8[] b = { (uint8) (v & 0xFF), (uint8) ((v >> 8) & 0xFF) };
+            buf.append (b);
+        }
+
+        private static void buf_append_u32 (GLib.ByteArray buf, uint32 v) {
+            uint8[] b = {
+                (uint8) (v & 0xFF),
+                (uint8) ((v >> 8) & 0xFF),
+                (uint8) ((v >> 16) & 0xFF),
+                (uint8) ((v >> 24) & 0xFF)
+            };
+            buf.append (b);
+        }
+
+        private static void buf_append_zeros (GLib.ByteArray buf, int count) {
+            if (count <= 0) return;
+            uint8[] z = new uint8[count];
+            buf.append (z);
+        }
+
+        private static void buf_write_u32_at (uint8[] data, int offset, uint32 v) {
+            data[offset] = (uint8) (v & 0xFF);
+            data[offset + 1] = (uint8) ((v >> 8) & 0xFF);
+            data[offset + 2] = (uint8) ((v >> 16) & 0xFF);
+            data[offset + 3] = (uint8) ((v >> 24) & 0xFF);
+        }
+
+        private static uint16 read_u16_le (uint8[] data, int off) {
+            return (uint16) data[off] | ((uint16) data[off + 1] << 8);
+        }
+
+        private static uint32 read_u32_le (uint8[] data, int off) {
+            return (uint32) data[off]
+                | ((uint32) data[off + 1] << 8)
+                | ((uint32) data[off + 2] << 16)
+                | ((uint32) data[off + 3] << 24);
+        }
+
+        private static uint8[] utf8_to_utf16le (string s) {
+            var buf = new GLib.ByteArray ();
+            int idx = 0;
+            unichar ch;
+            while (s.get_next_char (ref idx, out ch)) {
+                if (ch <= 0xFFFF) {
+                    buf_append_u16 (buf, (uint16) ch);
+                } else {
+                    uint32 u = (uint32) ch - 0x10000;
+                    buf_append_u16 (buf, (uint16) (0xD800 + (u >> 10)));
+                    buf_append_u16 (buf, (uint16) (0xDC00 + (u & 0x3FF)));
+                }
+            }
+            return buf.data;
+        }
+
+        private static string utf16le_to_utf8 (uint8[] data, int off, int len) {
+            var sb = new StringBuilder ();
+            int end = int.min (data.length, off + len);
+            int i = off;
+            while (i + 1 < end) {
+                uint16 w1 = read_u16_le (data, i);
+                i += 2;
+                if (w1 >= 0xD800 && w1 <= 0xDBFF && i + 1 < end) {
+                    uint16 w2 = read_u16_le (data, i);
+                    if (w2 >= 0xDC00 && w2 <= 0xDFFF) {
+                        i += 2;
+                        unichar cp = (unichar) (0x10000 + (((uint32) (w1 - 0xD800) << 10) | (uint32) (w2 - 0xDC00)));
+                        sb.append_unichar (cp);
+                        continue;
+                    }
+                }
+                if (w1 == 0x000D) {
+                    sb.append_c ('\n');
+                } else if (w1 != 0) {
+                    sb.append_unichar ((unichar) w1);
+                }
+            }
+            return sb.str;
+        }
+
+        private static void ppt_append_record (GLib.ByteArray buf, uint16 ver_inst, uint16 rec_type, uint8[] payload) {
+            buf_append_u16 (buf, ver_inst);
+            buf_append_u16 (buf, rec_type);
+            buf_append_u32 (buf, (uint32) payload.length);
+            if (payload.length > 0) {
+                buf.append (payload);
+            }
+        }
+
+        private static uint8[] build_summary_info_stream (string title, string author) {
+            var ps = new GLib.ByteArray ();
+            // PropertySetStream header (28 bytes)
+            buf_append_u16 (ps, 0xFFFE); // ByteOrder
+            buf_append_u16 (ps, 0x0000); // Version
+            buf_append_u32 (ps, 0x00020006); // SystemIdentifier
+            buf_append_zeros (ps, 16); // CLSID
+            buf_append_u32 (ps, 1); // NumPropertySets
+            // FMTID_SummaryInformation: F29F85E0-4FF9-1068-AB91-08002B27B3D9
+            uint8[] fmtid = {
+                0xE0, 0x85, 0x9F, 0xF2, 0xF9, 0x4F, 0x68, 0x10,
+                0xAB, 0x91, 0x08, 0x00, 0x2B, 0x27, 0xB3, 0xD9
+            };
+            ps.append (fmtid);
+            buf_append_u32 (ps, 48); // Offset to PropertySet
+
+            // PropertySet at offset 48
+            var sec = new GLib.ByteArray ();
+            buf_append_u32 (sec, 0); // Size placeholder
+            buf_append_u32 (sec, 2); // NumProperties (Title + Author)
+            buf_append_u32 (sec, 2); // PIDSI_TITLE
+            int off_title_pos = (int) sec.len;
+            buf_append_u32 (sec, 0);
+            buf_append_u32 (sec, 4); // PIDSI_AUTHOR
+            int off_author_pos = (int) sec.len;
+            buf_append_u32 (sec, 0);
+
+            string t_str = title.length > 0 ? title : "Belfalas Presentation";
+            string a_str = author.length > 0 ? author : "Belfalas";
+
+            buf_write_u32_at (sec.data, off_title_pos, sec.len);
+            buf_append_u32 (sec, 30); // VT_LPSTR
+            uint8[] t_bytes = t_str.data;
+            buf_append_u32 (sec, (uint32) t_bytes.length + 1);
+            sec.append (t_bytes);
+            buf_append_zeros (sec, 1);
+            while (sec.len % 4 != 0) buf_append_zeros (sec, 1);
+
+            buf_write_u32_at (sec.data, off_author_pos, sec.len);
+            buf_append_u32 (sec, 30); // VT_LPSTR
+            uint8[] a_bytes = a_str.data;
+            buf_append_u32 (sec, (uint32) a_bytes.length + 1);
+            sec.append (a_bytes);
+            buf_append_zeros (sec, 1);
+            while (sec.len % 4 != 0) buf_append_zeros (sec, 1);
+
+            buf_write_u32_at (sec.data, 0, sec.len);
+            ps.append (sec.data);
+            return ps.data;
+        }
+
+        private static uint8[] build_ole2_compound (
+            uint8[] current_user_data,
+            uint8[] ppt_doc_data,
+            uint8[] summary_data
+        ) {
+            const uint32 SECTOR_SIZE = 512;
+            const uint32 MINI_SECTOR_SIZE = 64;
+            const uint32 MINI_CUTOFF = 4096;
+            const uint32 ENDOFCHAIN = 0xFFFFFFFEU;
+            const uint32 FREESECT = 0xFFFFFFFFU;
+            const uint32 FATSECT = 0xFFFFFFFDU;
+            const uint32 NOSTREAM = 0xFFFFFFFFU;
+
+            var fat = new Gee.ArrayList<uint32> ();
+            var minifat = new Gee.ArrayList<uint32> ();
+            var mini_stream = new GLib.ByteArray ();
+            var reg_sectors = new GLib.ByteArray ();
+            uint32 reg_sector_count = 0;
+
+            uint32 cu_start = ENDOFCHAIN;
+            uint32 ppt_start = ENDOFCHAIN;
+            uint32 sum_start = ENDOFCHAIN;
+
+            var streams = new Gee.ArrayList<GLib.Bytes> ();
+            streams.add (new GLib.Bytes (current_user_data));
+            streams.add (new GLib.Bytes (ppt_doc_data));
+            streams.add (new GLib.Bytes (summary_data));
+            uint32[] starts = { ENDOFCHAIN, ENDOFCHAIN, ENDOFCHAIN };
+
+            for (int s = 0; s < 3; s++) {
+                unowned uint8[] sdata = streams[s].get_data ();
+                if (sdata.length == 0) continue;
+                if (sdata.length < (int) MINI_CUTOFF) {
+                    uint32 n_mini = (uint32) ((sdata.length + MINI_SECTOR_SIZE - 1) / MINI_SECTOR_SIZE);
+                    uint32 first_m = (uint32) minifat.size;
+                    starts[s] = first_m;
+                    for (uint32 m = 0; m < n_mini; m++) {
+                        uint32 off = m * MINI_SECTOR_SIZE;
+                        uint32 copy_len = (uint32) int.min ((int) MINI_SECTOR_SIZE, sdata.length - (int) off);
+                        uint8[] slice = new uint8[MINI_SECTOR_SIZE];
+                        Memory.copy (slice, &sdata[off], copy_len);
+                        mini_stream.append (slice);
+                        minifat.add (m + 1 < n_mini ? first_m + m + 1 : ENDOFCHAIN);
+                    }
+                } else {
+                    uint32 n_sec = (uint32) ((sdata.length + SECTOR_SIZE - 1) / SECTOR_SIZE);
+                    uint32 first_s = reg_sector_count;
+                    starts[s] = first_s;
+                    for (uint32 k = 0; k < n_sec; k++) {
+                        uint32 off = k * SECTOR_SIZE;
+                        uint32 copy_len = (uint32) int.min ((int) SECTOR_SIZE, sdata.length - (int) off);
+                        uint8[] sec = new uint8[SECTOR_SIZE];
+                        Memory.copy (sec, &sdata[off], copy_len);
+                        reg_sectors.append (sec);
+                        reg_sector_count++;
+                        fat.add (k + 1 < n_sec ? first_s + k + 1 : ENDOFCHAIN);
+                    }
+                }
+            }
+
+            cu_start = starts[0];
+            ppt_start = starts[1];
+            sum_start = starts[2];
+
+            // Store mini_stream in regular sectors (Root Entry stream)
+            uint32 root_start = ENDOFCHAIN;
+            uint32 root_size = mini_stream.len;
+            if (root_size > 0) {
+                uint32 n_sec = (root_size + SECTOR_SIZE - 1) / SECTOR_SIZE;
+                root_start = reg_sector_count;
+                for (uint32 k = 0; k < n_sec; k++) {
+                    uint32 off = k * SECTOR_SIZE;
+                    uint32 copy_len = (uint32) int.min ((int) SECTOR_SIZE, (int) (root_size - off));
+                    uint8[] sec = new uint8[SECTOR_SIZE];
+                    Memory.copy (sec, &mini_stream.data[off], copy_len);
+                    reg_sectors.append (sec);
+                    reg_sector_count++;
+                    fat.add (k + 1 < n_sec ? root_start + k + 1 : ENDOFCHAIN);
+                }
+            }
+
+            // Store MiniFAT in regular sectors
+            uint32 minifat_start = ENDOFCHAIN;
+            uint32 minifat_sec_count = 0;
+            if (minifat.size > 0) {
+                var mf_bytes = new GLib.ByteArray ();
+                foreach (uint32 val in minifat) buf_append_u32 (mf_bytes, val);
+                while (mf_bytes.len % SECTOR_SIZE != 0) buf_append_u32 (mf_bytes, FREESECT);
+                minifat_sec_count = mf_bytes.len / SECTOR_SIZE;
+                minifat_start = reg_sector_count;
+                for (uint32 k = 0; k < minifat_sec_count; k++) {
+                    uint8[] sec = new uint8[SECTOR_SIZE];
+                    Memory.copy (sec, &mf_bytes.data[k * SECTOR_SIZE], SECTOR_SIZE);
+                    reg_sectors.append (sec);
+                    reg_sector_count++;
+                    fat.add (k + 1 < minifat_sec_count ? minifat_start + k + 1 : ENDOFCHAIN);
+                }
+            }
+
+            // Build Directory sector (4 entries * 128 bytes = 512 bytes)
+            uint32 dir_start = reg_sector_count;
+            var dir_buf = new GLib.ByteArray ();
+            string[] dir_names = { "Root Entry", "Current User", "PowerPoint Document", "\x05SummaryInformation" };
+            uint8[] dir_types = { 5, 2, 2, 2 };
+            uint32[] dir_left = { NOSTREAM, NOSTREAM, 1, NOSTREAM };
+            uint32[] dir_right = { NOSTREAM, NOSTREAM, 3, NOSTREAM };
+            uint32[] dir_child = { 2, NOSTREAM, NOSTREAM, NOSTREAM };
+            uint32[] dir_starts = { root_start, cu_start, ppt_start, sum_start };
+            uint32[] dir_sizes = { root_size, (uint32) current_user_data.length, (uint32) ppt_doc_data.length, (uint32) summary_data.length };
+
+            for (int e = 0; e < 4; e++) {
+                uint8[] name_u16 = utf8_to_utf16le (dir_names[e]);
+                int name_byte_len = name_u16.length + 2; // + null terminator
+                dir_buf.append (name_u16);
+                buf_append_zeros (dir_buf, 64 - name_u16.length);
+                buf_append_u16 (dir_buf, (uint16) name_byte_len);
+                uint8[] meta = { dir_types[e], 1 }; // object type, black color
+                dir_buf.append (meta);
+                buf_append_u32 (dir_buf, dir_left[e]);
+                buf_append_u32 (dir_buf, dir_right[e]);
+                buf_append_u32 (dir_buf, dir_child[e]);
+                buf_append_zeros (dir_buf, 16 + 4 + 8 + 8); // CLSID, state, create/mod times
+                buf_append_u32 (dir_buf, dir_starts[e]);
+                buf_append_u32 (dir_buf, dir_sizes[e]);
+                buf_append_u32 (dir_buf, 0); // high size
+            }
+            reg_sectors.append (dir_buf.data);
+            reg_sector_count++;
+            fat.add (ENDOFCHAIN);
+
+            // Compute number of FAT sectors needed (128 entries per sector)
+            uint32 n_fat_sectors = 1;
+            while ((uint32) fat.size + n_fat_sectors > n_fat_sectors * 128) {
+                n_fat_sectors++;
+            }
+            var fat_sector_ids = new Gee.ArrayList<uint32> ();
+            for (uint32 f = 0; f < n_fat_sectors; f++) {
+                fat_sector_ids.add (reg_sector_count + f);
+                fat.add (FATSECT);
+            }
+            while (fat.size < (int) (n_fat_sectors * 128)) {
+                fat.add (FREESECT);
+            }
+            for (uint32 f = 0; f < n_fat_sectors; f++) {
+                var fsec = new GLib.ByteArray ();
+                for (int j = 0; j < 128; j++) {
+                    buf_append_u32 (fsec, fat[(int) (f * 128 + j)]);
+                }
+                reg_sectors.append (fsec.data);
+                reg_sector_count++;
+            }
+
+            // Build 512-byte OLE2 Header
+            var out_buf = new GLib.ByteArray ();
+            uint8[] sig = { 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1 };
+            out_buf.append (sig);
+            buf_append_zeros (out_buf, 16); // CLSID
+            buf_append_u16 (out_buf, 0x003E); // MinorVersion
+            buf_append_u16 (out_buf, 0x0003); // MajorVersion (v3 = 512B sectors)
+            buf_append_u16 (out_buf, 0xFFFE); // ByteOrder
+            buf_append_u16 (out_buf, 9); // SectorShift (512)
+            buf_append_u16 (out_buf, 6); // MiniSectorShift (64)
+            buf_append_zeros (out_buf, 6); // Reserved
+            buf_append_u32 (out_buf, 0); // NumDirSectors (0 for v3)
+            buf_append_u32 (out_buf, n_fat_sectors);
+            buf_append_u32 (out_buf, dir_start);
+            buf_append_u32 (out_buf, 0); // TransactionSignature
+            buf_append_u32 (out_buf, MINI_CUTOFF);
+            buf_append_u32 (out_buf, minifat_start);
+            buf_append_u32 (out_buf, minifat_sec_count);
+            buf_append_u32 (out_buf, ENDOFCHAIN); // FirstDifatSector
+            buf_append_u32 (out_buf, 0); // NumDifatSectors
+            for (int i = 0; i < 109; i++) {
+                buf_append_u32 (out_buf, i < fat_sector_ids.size ? fat_sector_ids[i] : FREESECT);
+            }
+
+            out_buf.append (reg_sectors.data);
+            return out_buf.data;
+        }
+
+        public static void export_ppt_ole2 (Presentation pres, GLib.File dest) throws GLib.Error {
+            var slides = extract_slides_text (pres);
+
+            // Build SlideListWithText (4080)
+            var slwt_inner = new GLib.ByteArray ();
+            for (int i = 0; i < slides.size; i++) {
+                var texts = slides[i];
+                var spa = new GLib.ByteArray ();
+                buf_append_u32 (spa, (uint32) (i + 2)); // psrRef
+                buf_append_u32 (spa, 4); // flags
+                buf_append_u32 (spa, (uint32) texts.size); // numberTexts
+                buf_append_u32 (spa, (uint32) (256 + i)); // slideId
+                buf_append_u32 (spa, 0); // reserved
+                ppt_append_record (slwt_inner, 0x0000, 1011, spa.data);
+
+                for (int t = 0; t < texts.size; t++) {
+                    var tha = new GLib.ByteArray ();
+                    buf_append_u32 (tha, (uint32) ((t == 0) ? 0 : 1));
+                    ppt_append_record (slwt_inner, 0x0000, 3999, tha.data);
+
+                    uint8[] utf16 = utf8_to_utf16le (texts[t].replace ("\n", "\r"));
+                    ppt_append_record (slwt_inner, 0x0000, 4000, utf16);
+                }
+            }
+
+            // DocumentAtom (1001, 40 bytes)
+            var doc_atom = new GLib.ByteArray ();
+            buf_append_u32 (doc_atom, 5760); // slideSize.x
+            buf_append_u32 (doc_atom, pres.aspect_ratio == AspectRatio.RATIO_4_3 ? 4320 : 3240); // slideSize.y
+            buf_append_u32 (doc_atom, 4320); // notesSize.x
+            buf_append_u32 (doc_atom, 5760); // notesSize.y
+            buf_append_u32 (doc_atom, 1); // serverZoom num
+            buf_append_u32 (doc_atom, 1); // serverZoom den
+            buf_append_u32 (doc_atom, 0); // notesMasterPersistIdRef
+            buf_append_u32 (doc_atom, 0); // handoutMasterPersistIdRef
+            buf_append_u16 (doc_atom, 1); // firstSlideNumber
+            buf_append_u16 (doc_atom, 0); // slideSizeType
+            buf_append_zeros (doc_atom, 4); // flags
+
+            var doc_inner = new GLib.ByteArray ();
+            ppt_append_record (doc_inner, 0x0001, 1001, doc_atom.data);
+            ppt_append_record (doc_inner, 0x000F, 4080, slwt_inner.data);
+
+            var ppt_doc = new GLib.ByteArray ();
+            ppt_append_record (ppt_doc, 0x000F, 1000, doc_inner.data);
+
+            // PersistPtrIncrementalBlock (6002)
+            uint32 persist_offset = ppt_doc.len;
+            var persist_payload = new GLib.ByteArray ();
+            buf_append_u32 (persist_payload, (1U << 20) | 1U); // count=1, startId=1
+            buf_append_u32 (persist_payload, 0); // DocumentContainer at offset 0
+            ppt_append_record (ppt_doc, 0x0000, 6002, persist_payload.data);
+
+            // UserEditAtom (4085)
+            uint32 user_edit_offset = ppt_doc.len;
+            var ue = new GLib.ByteArray ();
+            buf_append_u32 (ue, 256); // lastSlideIdRef
+            buf_append_u16 (ue, 0x0300); // version
+            uint8[] maj_min = { 0, 3 };
+            ue.append (maj_min);
+            buf_append_u32 (ue, 0); // offsetLastEdit
+            buf_append_u32 (ue, persist_offset); // offsetPersistDirectory
+            buf_append_u32 (ue, 1); // docPersistIdRef
+            buf_append_u32 (ue, (uint32) (2 + slides.size)); // persistIdSeed
+            buf_append_u16 (ue, 1); // lastView
+            buf_append_u16 (ue, 0); // unused
+            ppt_append_record (ppt_doc, 0x0000, 4085, ue.data);
+
+            // Current User stream (CurrentUserAtom 4086)
+            var cu_payload = new GLib.ByteArray ();
+            buf_append_u32 (cu_payload, 20); // size
+            buf_append_u32 (cu_payload, 0xE391C05FU); // headerToken
+            buf_append_u32 (cu_payload, user_edit_offset);
+            buf_append_u16 (cu_payload, 8); // lenUserName
+            buf_append_u16 (cu_payload, 0x03F4); // docFileVersion
+            uint8[] cu_ver = { 3, 0, 0, 0 };
+            cu_payload.append (cu_ver);
+            cu_payload.append ("Belfalas".data);
+            buf_append_u32 (cu_payload, 8); // relVersion
+            cu_payload.append (utf8_to_utf16le ("Belfalas"));
+
+            var cu_stream = new GLib.ByteArray ();
+            ppt_append_record (cu_stream, 0x0000, 4086, cu_payload.data);
+
+            uint8[] summary_stream = build_summary_info_stream (pres.title, pres.author);
+            uint8[] ole2_bytes = build_ole2_compound (cu_stream.data, ppt_doc.data, summary_stream);
+
+            var stream = dest.replace (null, false, GLib.FileCreateFlags.REPLACE_DESTINATION);
+            size_t written;
+            stream.write_all (ole2_bytes, out written);
+            stream.close ();
+        }
+
+        private static uint8[] read_ole2_chain (uint8[] file_bytes, uint32[] fat, uint32 start_sec, uint32 sec_size, int max_bytes = -1) {
+            var out_buf = new GLib.ByteArray ();
+            uint32 cur = start_sec;
+            int guard = 0;
+            while (cur < (uint32) fat.length && cur != 0xFFFFFFFE && cur != 0xFFFFFFFF && guard < 100000) {
+                int off = (int) ((cur + 1) * sec_size);
+                if (off + (int) sec_size <= file_bytes.length) {
+                    uint8[] slice = new uint8[sec_size];
+                    Memory.copy (slice, &file_bytes[off], sec_size);
+                    out_buf.append (slice);
+                }
+                cur = fat[cur];
+                guard++;
+                if (max_bytes > 0 && (int) out_buf.len >= max_bytes) break;
+            }
+            if (max_bytes > 0 && (int) out_buf.len > max_bytes) {
+                uint8[] trimmed = new uint8[max_bytes];
+                Memory.copy (trimmed, out_buf.data, max_bytes);
+                return trimmed;
+            }
+            return out_buf.data;
+        }
+
+        private static uint8[] read_ole2_minichain (uint8[] mini_stream, uint32[] minifat, uint32 start_mini, uint32 mini_size, int stream_len) {
+            var out_buf = new GLib.ByteArray ();
+            uint32 cur = start_mini;
+            int guard = 0;
+            while (cur < (uint32) minifat.length && cur != 0xFFFFFFFE && cur != 0xFFFFFFFF && guard < 100000) {
+                int off = (int) (cur * mini_size);
+                if (off + (int) mini_size <= mini_stream.length) {
+                    uint8[] slice = new uint8[mini_size];
+                    Memory.copy (slice, &mini_stream[off], mini_size);
+                    out_buf.append (slice);
+                }
+                cur = minifat[cur];
+                guard++;
+                if ((int) out_buf.len >= stream_len) break;
+            }
+            if ((int) out_buf.len > stream_len) {
+                uint8[] trimmed = new uint8[stream_len];
+                Memory.copy (trimmed, out_buf.data, stream_len);
+                return trimmed;
+            }
+            return out_buf.data;
+        }
+
+        private static void parse_ppt_records (uint8[] data, int start, int end, Presentation pres, ref SlideModel? cur_slide) {
+            int pos = start;
+            while (pos + 8 <= end) {
+                uint16 ver_inst = read_u16_le (data, pos);
+                uint16 rec_type = read_u16_le (data, pos + 2);
+                uint32 rec_len = read_u32_le (data, pos + 4);
+                pos += 8;
+                if (pos + (int) rec_len > end) break;
+
+                uint16 rec_ver = ver_inst & 0x0F;
+                if (rec_ver == 0x0F) {
+                    parse_ppt_records (data, pos, pos + (int) rec_len, pres, ref cur_slide);
+                } else if (rec_type == 1011) {
+                    cur_slide = new SlideModel ();
+                    pres.slides.add (cur_slide);
+                } else if (rec_type == 4000 || rec_type == 4008) {
+                    string text;
+                    if (rec_type == 4000) {
+                        text = utf16le_to_utf8 (data, pos, (int) rec_len);
+                    } else {
+                        var sb = new StringBuilder ();
+                        for (int k = 0; k < (int) rec_len; k++) {
+                            uint8 b = data[pos + k];
+                            if (b == 0x0D) sb.append_c ('\n');
+                            else if (b >= 0x20) sb.append_unichar ((unichar) b);
+                        }
+                        text = sb.str;
+                    }
+                    if (text.strip ().length > 0) {
+                        if (cur_slide == null) {
+                            cur_slide = new SlideModel ();
+                            pres.slides.add (cur_slide);
+                        }
+                        var item = new CanvasItemModel (CanvasItemType.TEXT);
+                        int idx = cur_slide.items.size;
+                        item.x = 80.0;
+                        item.y = 80.0 + idx * 110.0;
+                        item.width = 1760.0;
+                        item.height = 90.0;
+                        item.font_size = (idx == 0) ? 44 : 28;
+                        item.text = text;
+                        cur_slide.items.add (item);
+                    }
+                }
+                pos += (int) rec_len;
+            }
+        }
+
+        public static Presentation import_ppt_ole2 (GLib.File file) throws GLib.Error {
+            string? path = file.get_path ();
+            uint8[] bytes;
+            if (path != null) {
+                FileUtils.get_data (path, out bytes);
+            } else {
+                var stream = file.read ();
+                var ba = new GLib.ByteArray ();
+                uint8[] chunk = new uint8[8192];
+                ssize_t n;
+                while ((n = stream.read (chunk)) > 0) {
+                    ba.append (chunk[0:n]);
+                }
+                bytes = ba.data;
+            }
+
+            if (bytes.length < 512) {
+                throw new OfficeInteropError.INVALID_ARCHIVE ("File too small to be a valid .ppt OLE2 document");
+            }
+            uint8[] magic = { 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1 };
+            for (int i = 0; i < 8; i++) {
+                if (bytes[i] != magic[i]) {
+                    throw new OfficeInteropError.INVALID_ARCHIVE ("Invalid OLE2 signature in .ppt file");
+                }
+            }
+
+            uint16 sec_shift = read_u16_le (bytes, 30);
+            uint16 mini_shift = read_u16_le (bytes, 32);
+            uint32 sec_size = 1U << sec_shift;
+            uint32 mini_size = 1U << mini_shift;
+            uint32 num_fat = read_u32_le (bytes, 44);
+            uint32 dir_start = read_u32_le (bytes, 48);
+            uint32 mini_cutoff = read_u32_le (bytes, 56);
+            uint32 minifat_start = read_u32_le (bytes, 60);
+
+            var fat_list = new Gee.ArrayList<uint32> ();
+            int difat_count = (int) uint32.min (num_fat, 109);
+            for (int i = 0; i < difat_count; i++) {
+                uint32 fsec = read_u32_le (bytes, 76 + i * 4);
+                if (fsec == 0xFFFFFFFF) break;
+                int off = (int) ((fsec + 1) * sec_size);
+                for (uint32 j = 0; j < sec_size / 4 && off + (int) ((j + 1) * 4) <= bytes.length; j++) {
+                    fat_list.add (read_u32_le (bytes, off + (int) (j * 4)));
+                }
+            }
+            uint32[] fat = fat_list.to_array ();
+
+            uint8[] dir_bytes = read_ole2_chain (bytes, fat, dir_start, sec_size);
+            uint32 root_start = 0xFFFFFFFEU;
+            uint32 root_len = 0;
+            uint32 ppt_start = 0xFFFFFFFEU;
+            uint32 ppt_len = 0;
+            bool found_ppt = false;
+
+            for (int off = 0; off + 128 <= dir_bytes.length; off += 128) {
+                uint16 name_len = read_u16_le (dir_bytes, off + 64);
+                uint8 obj_type = dir_bytes[off + 66];
+                if (name_len < 2 || name_len > 64) continue;
+                string name = utf16le_to_utf8 (dir_bytes, off, name_len - 2);
+                uint32 s_sec = read_u32_le (dir_bytes, off + 116);
+                uint32 s_len = read_u32_le (dir_bytes, off + 120);
+                if (obj_type == 5) {
+                    root_start = s_sec;
+                    root_len = s_len;
+                } else if (obj_type == 2 && name == "PowerPoint Document") {
+                    ppt_start = s_sec;
+                    ppt_len = s_len;
+                    found_ppt = true;
+                }
+            }
+
+            if (!found_ppt) {
+                throw new OfficeInteropError.INVALID_ARCHIVE ("PowerPoint Document stream not found in .ppt");
+            }
+
+            uint8[] ppt_bytes;
+            if (ppt_len < mini_cutoff && root_start != 0xFFFFFFFE) {
+                uint8[] mini_stream = read_ole2_chain (bytes, fat, root_start, sec_size, (int) root_len);
+                uint8[] minifat_raw = read_ole2_chain (bytes, fat, minifat_start, sec_size);
+                var mf_list = new Gee.ArrayList<uint32> ();
+                for (int off = 0; off + 4 <= minifat_raw.length; off += 4) {
+                    mf_list.add (read_u32_le (minifat_raw, off));
+                }
+                ppt_bytes = read_ole2_minichain (mini_stream, mf_list.to_array (), ppt_start, mini_size, (int) ppt_len);
+            } else {
+                ppt_bytes = read_ole2_chain (bytes, fat, ppt_start, sec_size, (int) ppt_len);
+            }
+
+            var pres = new Presentation (EngineKind.CANVAS);
+            pres.title = strip_ext (file.get_basename () ?? "Imported PPT");
+            pres.slides.clear ();
+            SlideModel? cur_slide = null;
+            parse_ppt_records (ppt_bytes, 0, ppt_bytes.length, pres, ref cur_slide);
+
+            if (pres.slides.size == 0) {
+                pres.slides.add (new SlideModel ());
+            }
+            return pres;
         }
 
         private static string hex6 (string? color, string fallback = "1E1F24") {

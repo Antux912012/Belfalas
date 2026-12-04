@@ -14,16 +14,6 @@ finish-args:
   - --socket=fallback-x11
   - --device=dri
 
-add-extensions:
-  io.github.Antux912012.Belfalas.Extension.TeXLive:
-    directory: texlive
-    version: '25.08'
-    no-autodownload: true
-    autodelete: false
-
-cleanup-commands:
-  - mkdir -p /app/texlive
-
 cleanup:
   - /include
   - /lib/pkgconfig

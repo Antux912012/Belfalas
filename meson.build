@@ -1,7 +1,7 @@
 project (
     'io.github.Antux912012.Belfalas',
     'vala', 'c',
-    version: '1.0.6',
+    version: '1.0.8',
     license: 'GPL-3.0-or-later',
     meson_version: '>= 0.59.0',
     default_options: [
@@ -29,6 +29,7 @@ gobject_dep = dependency ('gobject-2.0', version: '>= 2.76')
 gio_dep = dependency ('gio-2.0', version: '>= 2.76')
 gee_dep = dependency ('gee-0.8')
 json_glib_dep = dependency ('json-glib-1.0')
+soup_dep = dependency ('libsoup-3.0')
 archive_dep = dependency ('libarchive')
 cmark_gfm_dep = cc.find_library ('cmark-gfm')
 cmark_gfm_ext_dep = cc.find_library ('cmark-gfm-extensions')

@@ -29,6 +29,16 @@
     <mediatype>application/x-spiceup</mediatype>
   </provides>
   <releases>
+    <release version="1.0.8" date="2026-12-04">
+      <description>
+        <p>Added Elrond AI presentation assistant with multi-provider support (Ollama, LM Studio, llama.cpp, Google Gemini, Anthropic Claude, OpenAI, Groq, OpenRouter, GitHub Models, and custom OpenAI-compatible endpoints).</p>
+      </description>
+    </release>
+    <release version="1.0.7" date="2026-12-04">
+      <description>
+        <p>Built-in native Beamer-to-PDF engine and zero-dependency native .ppt (OLE2) and multi-engine .pptx export/import without external TeX or LibreOffice dependencies.</p>
+      </description>
+    </release>
     <release version="1.0.6" date="2026-12-04">
       <description>
         <p>Aligned Flathub/Flatpak reverse-DNS App ID (io.github.Antux912012.Belfalas) and developer metadata (Antonio De Gaetano).</p>
