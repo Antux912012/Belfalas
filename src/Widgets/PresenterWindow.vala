@@ -35,6 +35,10 @@ namespace Belfalas.Widgets {
         private Gtk.Popover jump_popover;
         private int total_slide_count = 0;
 
+        private Gtk.ToggleButton blackout_btn;
+        private Gtk.ToggleButton whiteout_btn;
+        private bool syncing_blank = false;
+
         private Gtk.ToggleButton laser_toggle;
         private Gtk.DrawingArea laser_pad;
         private double pad_nx = 0.5;
@@ -45,8 +49,8 @@ namespace Belfalas.Widgets {
             Object (
                 application: app,
                 title: "Presenter View",
-                default_width: 1080,
-                default_height: 700
+                default_width: 960,
+                default_height: 640
             );
         }
 
@@ -95,14 +99,18 @@ namespace Belfalas.Widgets {
             jump_btn.popover = jump_popover;
             header.pack_start (jump_btn);
 
-            var blackout_btn = new Gtk.Button.with_label ("Black");
+            blackout_btn = new Gtk.ToggleButton.with_label ("Black");
             blackout_btn.tooltip_text = "Blackout Screen (B)";
-            blackout_btn.clicked.connect (() => blackout_toggled ());
+            blackout_btn.toggled.connect (() => {
+                if (!syncing_blank) blackout_toggled ();
+            });
             header.pack_end (blackout_btn);
 
-            var whiteout_btn = new Gtk.Button.with_label ("White");
+            whiteout_btn = new Gtk.ToggleButton.with_label ("White");
             whiteout_btn.tooltip_text = "Whiteout Screen (W)";
-            whiteout_btn.clicked.connect (() => whiteout_toggled ());
+            whiteout_btn.toggled.connect (() => {
+                if (!syncing_blank) whiteout_toggled ();
+            });
             header.pack_end (whiteout_btn);
 
             var end_btn = new Gtk.Button.with_label ("End Show");
@@ -170,8 +178,13 @@ namespace Belfalas.Widgets {
             main_box.append (clock_bar);
 
             // Middle: Current Slide + Right column (Next Slide + Laser Pad)
-            var panes = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 16);
+            var panes = new Gtk.Paned (Gtk.Orientation.HORIZONTAL);
             panes.vexpand = true;
+            panes.wide_handle = true;
+            panes.shrink_start_child = true;
+            panes.shrink_end_child = true;
+            panes.resize_start_child = true;
+            panes.resize_end_child = false;
 
             var current_col = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
             current_col.hexpand = true;
@@ -187,10 +200,10 @@ namespace Belfalas.Widgets {
             current_picture.can_shrink = true;
             cur_frame.child = current_picture;
             current_col.append (cur_frame);
-            panes.append (current_col);
+            panes.start_child = current_col;
 
             var side_col = new Gtk.Box (Gtk.Orientation.VERTICAL, 10);
-            side_col.width_request = 320;
+            side_col.margin_start = 8;
 
             var next_lbl = new Gtk.Label ("Next Slide");
             next_lbl.add_css_class ("heading");
@@ -198,7 +211,7 @@ namespace Belfalas.Widgets {
             side_col.append (next_lbl);
 
             var next_frame = new Gtk.Frame (null);
-            next_frame.set_size_request (320, 180);
+            next_frame.vexpand = true;
             next_picture = new Gtk.Picture ();
             next_picture.content_fit = Gtk.ContentFit.CONTAIN;
             next_picture.can_shrink = true;
@@ -223,7 +236,8 @@ namespace Belfalas.Widgets {
 
             laser_pad = new Gtk.DrawingArea ();
             laser_pad.add_css_class ("belfalas-laser-pad");
-            laser_pad.set_content_height (140);
+            laser_pad.vexpand = true;
+            laser_pad.set_content_height (100);
             laser_pad.set_draw_func ((area, cr, w, h) => {
                 if (laser_toggle.active && pad_hovered) {
                     cr.set_source_rgba (0.95, 0.15, 0.15, 0.9);
@@ -249,8 +263,17 @@ namespace Belfalas.Widgets {
             laser_pad.add_controller (pad_motion);
             side_col.append (laser_pad);
 
-            panes.append (side_col);
+            var side_scroll = new Gtk.ScrolledWindow ();
+            side_scroll.hscrollbar_policy = Gtk.PolicyType.NEVER;
+            side_scroll.vscrollbar_policy = Gtk.PolicyType.AUTOMATIC;
+            side_scroll.propagate_natural_width = false;
+            side_scroll.child = side_col;
+            panes.end_child = side_scroll;
             main_box.append (panes);
+
+            var bp = new Adw.Breakpoint (Adw.BreakpointCondition.parse ("max-width: 720sp"));
+            bp.add_setter (panes, "orientation", Gtk.Orientation.VERTICAL);
+            add_breakpoint (bp);
 
             // Bottom: Read-only zoomable Speaker Notes
             var notes_header = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
@@ -280,7 +303,7 @@ namespace Belfalas.Widgets {
             main_box.append (notes_header);
 
             var notes_scroll = new Gtk.ScrolledWindow ();
-            notes_scroll.height_request = 140;
+            notes_scroll.set_min_content_height (80);
             notes_scroll.hscrollbar_policy = Gtk.PolicyType.NEVER;
             notes_view = new Gtk.TextView ();
             notes_view.editable = false;
@@ -456,6 +479,13 @@ namespace Belfalas.Widgets {
 
         public void sync_laser_toggle (bool active) {
             laser_toggle.active = active;
+        }
+
+        public void sync_blank_mode (ScreenBlankMode mode) {
+            syncing_blank = true;
+            blackout_btn.active = (mode == ScreenBlankMode.BLACKOUT);
+            whiteout_btn.active = (mode == ScreenBlankMode.WHITEOUT);
+            syncing_blank = false;
         }
 
         private void rebuild_jump_grid () {

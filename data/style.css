@@ -242,9 +242,6 @@ button.belfalas-accent-dot.accent-slate { background-color: #6f8396; }
 }
 
 /* Respect reduced motion preference */
-@media (prefers-reduced-motion: reduce) {
-  * {
-    transition-duration: 0.01ms;
-    animation-duration: 0.01ms;
-  }
+.reduced-motion * {
+  transition-duration: 0ms;
 }

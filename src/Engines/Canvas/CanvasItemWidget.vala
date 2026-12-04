@@ -76,7 +76,7 @@ namespace Belfalas.Engines.Canvas {
             move_gesture.set_button (Gdk.BUTTON_PRIMARY);
             move_gesture.set_propagation_phase (Gtk.PropagationPhase.BUBBLE);
             move_gesture.drag_begin.connect ((x, y) => {
-                if (is_resizing) return;
+                if (is_resizing || is_editing ()) return;
                 item_selected (this);
                 is_moving = true;
                 drag_start_x = item.x;
@@ -86,7 +86,7 @@ namespace Belfalas.Engines.Canvas {
                 move_started (this);
             });
             move_gesture.drag_update.connect ((offset_x, offset_y) => {
-                if (!is_moving || is_resizing) return;
+                if (!is_moving || is_resizing || is_editing ()) return;
                 move_updated (this, offset_x, offset_y);
             });
             move_gesture.drag_end.connect ((offset_x, offset_y) => {
@@ -126,12 +126,19 @@ namespace Belfalas.Engines.Canvas {
 
             for (int i = 0; i < handles.length; i++) {
                 if (handles[i] != null && handles[i].visible) {
+                    int min_w, nat_w, min_h, nat_h;
+                    handles[i].measure (Gtk.Orientation.HORIZONTAL, -1, out min_w, out nat_w, null, null);
+                    handles[i].measure (Gtk.Orientation.VERTICAL, hs, out min_h, out nat_h, null, null);
                     var tr = new Gsk.Transform ().translate (Graphene.Point () { x = hx[i], y = hy[i] });
                     handles[i].allocate (hs, hs, -1, tr);
                 }
             }
 
             allocate_extra_children (width, height, baseline);
+        }
+
+        protected virtual bool is_editing () {
+            return false;
         }
 
         protected virtual void allocate_extra_children (int width, int height, int baseline) {

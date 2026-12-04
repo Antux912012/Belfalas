@@ -74,6 +74,56 @@ namespace Belfalas.Engines.Canvas {
                 return handle_image_drop (file, x, y);
             });
             add_controller (drop_target);
+
+            var key_ctrl = new Gtk.EventControllerKey ();
+            key_ctrl.key_pressed.connect ((keyval, keycode, state) => {
+                if (keyval == Gdk.Key.Escape) {
+                    if (selected_item != null) {
+                        select_item (null);
+                        return true;
+                    }
+                    return false;
+                }
+                if (selected_item != null && slide != null) {
+                    double step = ((state & Gdk.ModifierType.SHIFT_MASK) != 0) ? 10.0 : 1.0;
+                    double dx = 0.0;
+                    double dy = 0.0;
+                    switch (keyval) {
+                        case Gdk.Key.Left:
+                            dx = -step;
+                            break;
+                        case Gdk.Key.Right:
+                            dx = step;
+                            break;
+                        case Gdk.Key.Up:
+                            dy = -step;
+                            break;
+                        case Gdk.Key.Down:
+                            dy = step;
+                            break;
+                        default:
+                            return false;
+                    }
+                    double ox = selected_item.x;
+                    double oy = selected_item.y;
+                    double ow = selected_item.width;
+                    double oh = selected_item.height;
+                    if (history != null) {
+                        history.push_and_execute (
+                            new MoveResizeCommand (selected_item, ox, oy, ow, oh, ox + dx, oy + dy, ow, oh)
+                        );
+                    } else {
+                        selected_item.x = ox + dx;
+                        selected_item.y = oy + dy;
+                    }
+                    queue_allocate ();
+                    queue_draw ();
+                    slide_modified ();
+                    return true;
+                }
+                return false;
+            });
+            add_controller (key_ctrl);
         }
 
         public void set_presentation_slide (Presentation pres, int slide_index) {
@@ -108,10 +158,10 @@ namespace Belfalas.Engines.Canvas {
         }
 
         public void select_item (CanvasItemModel? item) {
+            if (selected_item == item) return;
             if (item != null) {
                 grab_focus ();
             }
-            if (selected_item == item) return;
             selected_item = item;
             foreach (var w in item_widgets) {
                 w.selected = (item != null && w.item == item);
@@ -339,14 +389,30 @@ namespace Belfalas.Engines.Canvas {
 
             if (shift_pressed && drag_orig_h > 0.0 && drag_orig_w > 0.0) {
                 double ratio = drag_orig_w / drag_orig_h;
-                if (east || west) {
-                    double target_h = Math.fmax (MIN_ITEM_SIZE, w / ratio);
+                double min_w = Math.fmax (MIN_ITEM_SIZE, MIN_ITEM_SIZE * ratio);
+                double min_h = Math.fmax (MIN_ITEM_SIZE, MIN_ITEM_SIZE / ratio);
+                if ((east || west) && (north || south)) {
+                    double norm_dx = Math.fabs (dx) / drag_orig_w;
+                    double norm_dy = Math.fabs (dy) / drag_orig_h;
+                    if (norm_dx >= norm_dy) {
+                        w = Math.fmax (min_w, east ? (drag_orig_w + dx) : (drag_orig_w - dx));
+                        h = w / ratio;
+                    } else {
+                        h = Math.fmax (min_h, south ? (drag_orig_h + dy) : (drag_orig_h - dy));
+                        w = h * ratio;
+                    }
+                    x = west ? (drag_orig_x + (drag_orig_w - w)) : drag_orig_x;
+                    y = north ? (drag_orig_y + (drag_orig_h - h)) : drag_orig_y;
+                } else if (east || west) {
+                    w = Math.fmax (min_w, w);
+                    double target_h = w / ratio;
                     if (north) {
                         y = drag_orig_y + (drag_orig_h - target_h);
                     }
                     h = target_h;
                 } else {
-                    double target_w = Math.fmax (MIN_ITEM_SIZE, h * ratio);
+                    h = Math.fmax (min_h, h);
+                    double target_w = h * ratio;
                     if (west) {
                         x = drag_orig_x + (drag_orig_w - target_w);
                     }
@@ -397,7 +463,6 @@ namespace Belfalas.Engines.Canvas {
         }
 
         private bool handle_image_drop (GLib.File file, double wx, double wy) {
-            string? path = file.get_path ();
             string basename = file.get_basename () ?? "image.png";
             string low = basename.down ();
             if (!low.has_suffix (".png") && !low.has_suffix (".jpg") && !low.has_suffix (".jpeg")
@@ -405,9 +470,16 @@ namespace Belfalas.Engines.Canvas {
                 return false;
             }
 
+            load_dropped_image_async.begin (file, basename, wx, wy);
+            return true;
+        }
+
+        private async void load_dropped_image_async (GLib.File file, string basename, double wx, double wy) {
+            string? path = file.get_path ();
+            if (slide == null || current_assets == null) return;
             try {
                 uint8[] contents;
-                file.load_contents (null, out contents, null);
+                yield file.load_contents_async (null, out contents, null);
                 var bytes = new GLib.Bytes (contents);
                 string ext = "png";
                 int dot = basename.last_index_of_char ('.');
@@ -415,7 +487,7 @@ namespace Belfalas.Engines.Canvas {
                     ext = basename.substring (dot + 1);
                 }
                 var entry = current_assets.add_bytes (bytes, ext);
-                if (entry == null) return false;
+                if (entry == null) return;
 
                 canvas_layout.compute_metrics (get_width (), get_height ());
                 double vx, vy;
@@ -453,10 +525,8 @@ namespace Belfalas.Engines.Canvas {
                 rebuild_item_widgets ();
                 select_item (item);
                 slide_modified ();
-                return true;
             } catch (GLib.Error e) {
                 warning ("Failed to load dropped image %s: %s", path ?? basename, e.message);
-                return false;
             }
         }
 

@@ -65,6 +65,7 @@ namespace Belfalas.Widgets {
         public signal void last_requested ();
         public signal void exit_requested ();
         public signal void laser_toggled (bool active);
+        public signal void blank_mode_changed (ScreenBlankMode mode);
 
         private Gtk.Overlay root_overlay;
         private Gtk.Stack slide_stack;
@@ -154,6 +155,30 @@ namespace Belfalas.Widgets {
             });
             ((Gtk.Widget) this).add_controller (motion_ctrl);
 
+            // Left-click to advance slide
+            var click_ctrl = new Gtk.GestureClick ();
+            click_ctrl.set_button (Gdk.BUTTON_PRIMARY);
+            click_ctrl.pressed.connect ((n_press, x, y) => {
+                next_requested ();
+            });
+            ((Gtk.Widget) this).add_controller (click_ctrl);
+
+            // Scroll wheel to advance / go back
+            var scroll_ctrl = new Gtk.EventControllerScroll (
+                Gtk.EventControllerScrollFlags.VERTICAL | Gtk.EventControllerScrollFlags.DISCRETE
+            );
+            scroll_ctrl.scroll.connect ((dx, dy) => {
+                if (dy > 0.0) {
+                    next_requested ();
+                    return true;
+                } else if (dy < 0.0) {
+                    prev_requested ();
+                    return true;
+                }
+                return false;
+            });
+            ((Gtk.Widget) this).add_controller (scroll_ctrl);
+
             map.connect (() => {
                 if (application != null && inhibit_cookie == 0) {
                     inhibit_cookie = application.inhibit (
@@ -215,6 +240,9 @@ namespace Belfalas.Widgets {
                 case Gdk.Key.Left:
                 case Gdk.Key.Up:
                 case Gdk.Key.Page_Up:
+                case Gdk.Key.BackSpace:
+                case Gdk.Key.p:
+                case Gdk.Key.P:
                     prev_requested ();
                     return true;
 
@@ -229,13 +257,13 @@ namespace Belfalas.Widgets {
                 case Gdk.Key.b:
                 case Gdk.Key.B:
                 case Gdk.Key.period:
-                    set_blank_mode (blank_mode == ScreenBlankMode.BLACKOUT ? ScreenBlankMode.NORMAL : ScreenBlankMode.BLACKOUT);
+                    toggle_blank_mode (ScreenBlankMode.BLACKOUT);
                     return true;
 
                 case Gdk.Key.w:
                 case Gdk.Key.W:
                 case Gdk.Key.comma:
-                    set_blank_mode (blank_mode == ScreenBlankMode.WHITEOUT ? ScreenBlankMode.NORMAL : ScreenBlankMode.WHITEOUT);
+                    toggle_blank_mode (ScreenBlankMode.WHITEOUT);
                     return true;
 
                 case Gdk.Key.l:
@@ -254,9 +282,15 @@ namespace Belfalas.Widgets {
         }
 
         public void set_blank_mode (ScreenBlankMode mode) {
+            if (blank_mode == mode) return;
             blank_mode = mode;
             blank_overlay.visible = (mode != ScreenBlankMode.NORMAL);
             blank_overlay.queue_draw ();
+            blank_mode_changed (blank_mode);
+        }
+
+        public void toggle_blank_mode (ScreenBlankMode mode) {
+            set_blank_mode (blank_mode == mode ? ScreenBlankMode.NORMAL : mode);
         }
 
         public void set_laser_visible (bool visible) {

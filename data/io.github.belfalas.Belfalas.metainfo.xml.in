@@ -29,6 +29,11 @@
     <mediatype>application/x-spiceup</mediatype>
   </provides>
   <releases>
+    <release version="1.0.4" date="2026-12-04">
+      <description>
+        <p>PowerPoint and Keynote parity improvements, compact mode for small screens, undoable inspector and keyboard nudge support, blackout/whiteout toggle sync, and canvas focus and layout fixes.</p>
+      </description>
+    </release>
     <release version="1.0.3" date="2026-12-03">
       <description>
         <p>GPU/GSK snapshot optimizations, legacy Intel iGPU detection refinement, Vala/C memory safety fixes, async WebKit PDF export, and export test coverage.</p>

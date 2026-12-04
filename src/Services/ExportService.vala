@@ -170,7 +170,14 @@ section.slide img { max-width: 100%; max-height: 65vh; object-fit: contain; }
                         }
                     });
                     if (FileUtils.test ("/.flatpak-info", FileTest.EXISTS) && parent != null) {
-                        print_op.run_dialog (parent);
+                        var resp = print_op.run_dialog (parent);
+                        if (resp != WebKit.PrintOperationResponse.PRINT) {
+                            export_err = new GLib.IOError.CANCELLED ("PDF export cancelled");
+                            if (!resumed) {
+                                resumed = true;
+                                export_web_pdf.callback ();
+                            }
+                        }
                     } else {
                         print_op.print ();
                     }

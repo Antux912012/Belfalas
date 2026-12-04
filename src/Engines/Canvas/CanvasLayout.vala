@@ -65,11 +65,15 @@ namespace Belfalas.Engines.Canvas {
                 if (child.should_layout ()) {
                     if (child is CanvasItemWidget) {
                         var item_widget = (CanvasItemWidget) child;
+                        item_widget.scale = scale;
                         var item = item_widget.item;
                         float cx = (float) Math.round (origin_x + item.x * scale);
                         float cy = (float) Math.round (origin_y + item.y * scale);
                         int cw = (int) Math.fmax (1.0, Math.round (item.width * scale));
                         int ch = (int) Math.fmax (1.0, Math.round (item.height * scale));
+                        int min_w, nat_w, min_h, nat_h;
+                        child.measure (Gtk.Orientation.HORIZONTAL, -1, out min_w, out nat_w, null, null);
+                        child.measure (Gtk.Orientation.VERTICAL, cw, out min_h, out nat_h, null, null);
                         var transform = new Gsk.Transform ().translate (Graphene.Point () { x = cx, y = cy });
                         child.allocate (cw, ch, -1, transform);
                     } else {

@@ -37,6 +37,21 @@ namespace Belfalas {
         private Gtk.ToggleButton inspector_toggle_btn;
         private Gtk.ToggleButton notes_toggle_btn;
         private Gtk.Button present_btn;
+        private bool _compact = false;
+        public bool compact {
+            get { return _compact; }
+            set {
+                if (_compact == value) return;
+                _compact = value;
+                if (present_btn != null) {
+                    if (_compact) {
+                        present_btn.icon_name = "media-playback-start-symbolic";
+                    } else {
+                        present_btn.label = "Present";
+                    }
+                }
+            }
+        }
         private Gtk.Button undo_btn;
         private Gtk.Button redo_btn;
         private Adw.WindowTitle window_title;
@@ -196,6 +211,7 @@ namespace Belfalas {
 
             present_btn = new Gtk.Button.with_label ("Present");
             present_btn.add_css_class ("suggested-action");
+            present_btn.tooltip_text = "Present Slideshow (F5)";
             present_btn.action_name = "win.present";
             present_btn.visible = false;
             header.pack_end (present_btn);
@@ -208,7 +224,7 @@ namespace Belfalas {
             main_stack.vexpand = true;
 
             welcome_view = new WelcomeView ();
-            welcome_view.new_presentation_requested.connect (() => show_template_chooser ());
+            welcome_view.new_presentation_requested.connect ((kind) => show_template_chooser (kind));
             welcome_view.open_file_requested.connect (() => prompt_open_file ());
             welcome_view.recent_file_activated.connect ((uri) => {
                 open_file (GLib.File.new_for_uri (uri));
@@ -316,6 +332,7 @@ namespace Belfalas {
             var bp_narrow = new Adw.Breakpoint (Adw.BreakpointCondition.parse ("max-width: 720sp"));
             bp_narrow.add_setter (left_split, "collapsed", true);
             bp_narrow.add_setter (right_split, "collapsed", true);
+            bp_narrow.add_setter (this, "compact", true);
             add_breakpoint (bp_narrow);
         }
 
@@ -475,8 +492,11 @@ namespace Belfalas {
             select_slide (next_idx);
         }
 
-        public void show_template_chooser () {
+        public void show_template_chooser (EngineKind? initial_engine = null) {
             var dialog = new TemplateChooserDialog ();
+            if (initial_engine != null) {
+                dialog.set_engine (initial_engine);
+            }
             dialog.template_chosen.connect ((engine, theme, ar, template_id) => {
                 create_new_presentation (engine, theme, ar, template_id);
             });

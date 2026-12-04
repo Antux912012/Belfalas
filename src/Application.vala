@@ -70,6 +70,10 @@ namespace Belfalas {
 
             var settings = Belfalas.Services.Settings.get_default ();
             settings.appearance_changed.connect (() => apply_saved_color_scheme ());
+            var gtk_settings = Gtk.Settings.get_default ();
+            if (gtk_settings != null) {
+                gtk_settings.notify["gtk-enable-animations"].connect (() => apply_saved_color_scheme ());
+            }
             window_added.connect ((w) => {
                 apply_window_theme_classes (w, Belfalas.Services.Settings.get_default ().app_theme == "sepia");
             });
@@ -144,6 +148,18 @@ namespace Belfalas {
             } else {
                 if (w.has_css_class ("belfalas-sepia")) {
                     w.remove_css_class ("belfalas-sepia");
+                }
+            }
+
+            var gtk_settings = Gtk.Settings.get_default ();
+            bool reduced = (gtk_settings != null && !gtk_settings.gtk_enable_animations);
+            if (reduced) {
+                if (!w.has_css_class ("reduced-motion")) {
+                    w.add_css_class ("reduced-motion");
+                }
+            } else {
+                if (w.has_css_class ("reduced-motion")) {
+                    w.remove_css_class ("reduced-motion");
                 }
             }
         }

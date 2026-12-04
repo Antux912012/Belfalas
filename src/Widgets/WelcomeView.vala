@@ -1,12 +1,13 @@
 /* Copyright (c) 2026 Belfalas Contributors
  * SPDX-License-Identifier: GPL-3.0-or-later */
 
+using Belfalas.Models;
 using Belfalas.Services;
 
 namespace Belfalas.Widgets {
 
     public class WelcomeView : Gtk.Box {
-        public signal void new_presentation_requested ();
+        public signal void new_presentation_requested (EngineKind kind);
         public signal void open_file_requested ();
         public signal void recent_file_activated (string uri);
 
@@ -45,7 +46,7 @@ namespace Belfalas.Widgets {
             var new_btn = new Gtk.Button.with_label ("New Presentation");
             new_btn.add_css_class ("suggested-action");
             new_btn.add_css_class ("pill");
-            new_btn.clicked.connect (() => new_presentation_requested ());
+            new_btn.clicked.connect (() => new_presentation_requested (EngineKind.CANVAS));
 
             var open_btn = new Gtk.Button.with_label ("Open File…");
             open_btn.add_css_class ("pill");
@@ -68,17 +69,20 @@ namespace Belfalas.Widgets {
             capabilities_flow.append (build_capability_card (
                 "applications-graphics-symbolic",
                 "Visual Canvas",
-                "Arrange text, shapes, and media directly on stage."
+                "Arrange text, shapes, and media directly on stage.",
+                EngineKind.CANVAS
             ));
             capabilities_flow.append (build_capability_card (
                 "text-x-generic-symbolic",
                 "Markdown & CSS",
-                "Author responsive web decks with live style previews."
+                "Author responsive web decks with live style previews.",
+                EngineKind.WEB_MARKDOWN
             ));
             capabilities_flow.append (build_capability_card (
                 "x-office-document-symbolic",
                 "LaTeX Beamer",
-                "Typeset academic and technical slides with PDF output."
+                "Typeset academic and technical slides with PDF output.",
+                EngineKind.LATEX_BEAMER
             ));
             content.append (capabilities_flow);
 
@@ -107,11 +111,11 @@ namespace Belfalas.Widgets {
             refresh_recent_files ();
         }
 
-        private Gtk.Widget build_capability_card (string icon_name, string title, string caption) {
+        private Gtk.Widget build_capability_card (string icon_name, string title, string caption, EngineKind kind) {
             var card_btn = new Gtk.Button ();
             card_btn.add_css_class ("card");
             card_btn.add_css_class ("belfalas-capability-card");
-            card_btn.clicked.connect (() => new_presentation_requested ());
+            card_btn.clicked.connect (() => new_presentation_requested (kind));
 
             var inner = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
 

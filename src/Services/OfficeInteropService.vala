@@ -197,11 +197,29 @@ namespace Belfalas.Services {
                         if (href != null && zip.map.has_key (href)) {
                             string ext = ext_from_name (href);
                             var asset = pres.assets.add_bytes (zip.map[href], ext);
-                            var img = new CanvasItemModel (CanvasItemType.IMAGE);
-                            img.x = fx; img.y = fy; img.width = fw; img.height = fh;
-                            img.asset_id = asset.id;
-                            cur_slide.items.add (img);
+                            if (asset != null) {
+                                var img = new CanvasItemModel (CanvasItemType.IMAGE);
+                                img.x = fx; img.y = fy; img.width = fw; img.height = fh;
+                                img.asset_id = asset.id;
+                                cur_slide.items.add (img);
+                            }
                         }
+                    } else if ((ename == "draw:custom-shape" || ename == "draw:rect") && cur_slide != null) {
+                        double sx = parse_odf_len (extract_xml_attr (tag, "svg:x"), 2.0) * 80.0 - 600.0;
+                        double sy = parse_odf_len (extract_xml_attr (tag, "svg:y"), 2.0) * 80.0;
+                        double sw = double.max (60.0, parse_odf_len (extract_xml_attr (tag, "svg:width"), 8.0) * 80.0);
+                        double sh = double.max (60.0, parse_odf_len (extract_xml_attr (tag, "svg:height"), 6.0) * 80.0);
+                        string fill = extract_xml_attr (tag, "draw:fill-color") ?? "#3584E4";
+                        var shape = new CanvasItemModel (CanvasItemType.SHAPE);
+                        shape.x = sx;
+                        shape.y = sy;
+                        shape.width = sw;
+                        shape.height = sh;
+                        shape.background_color = fill;
+                        if (ename == "draw:custom-shape" && tag.contains ("round")) {
+                            shape.border_radius = 16;
+                        }
+                        cur_slide.items.add (shape);
                     }
                     if (self_closing && ename == "draw:frame") {
                         in_frame = false;
@@ -247,6 +265,11 @@ namespace Belfalas.Services {
                         if (item.item_type == CanvasItemType.TEXT) {
                             content.append_printf ("<draw:frame svg:x=\"%.2fcm\" svg:y=\"%.2fcm\" svg:width=\"%.2fcm\" svg:height=\"%.2fcm\"><draw:text-box><text:p>%s</text:p></draw:text-box></draw:frame>\n",
                                 x_cm, y_cm, w_cm, h_cm, GLib.Markup.escape_text (item.text));
+                        } else if (item.item_type == CanvasItemType.SHAPE) {
+                            string fill_hex = "#" + hex6 (item.background_color, "3584E4");
+                            string dtype = (item.border_radius > 0) ? "round-rectangle" : "rectangle";
+                            content.append_printf ("<draw:custom-shape svg:x=\"%.2fcm\" svg:y=\"%.2fcm\" svg:width=\"%.2fcm\" svg:height=\"%.2fcm\" draw:fill=\"solid\" draw:fill-color=\"%s\"><draw:enhanced-geometry draw:type=\"%s\"/></draw:custom-shape>\n",
+                                x_cm, y_cm, w_cm, h_cm, fill_hex, dtype);
                         } else if (item.item_type == CanvasItemType.IMAGE) {
                             var asset = pres.assets.get_by_id (item.asset_id);
                             if (asset != null) {
@@ -313,10 +336,46 @@ namespace Belfalas.Services {
                 var sbytes = zip.map[skey];
                 string xml = bytes_to_string (sbytes);
 
-                // Collect shape text runs cleanly
+                string slide_base = Path.get_basename (skey);
+                string rels_key = "ppt/slides/_rels/" + slide_base + ".rels";
+                var rels_map = new Gee.HashMap<string, string> ();
+                if (zip.map.has_key (rels_key)) {
+                    string rxml = bytes_to_string (zip.map[rels_key]);
+                    int rpos = 0;
+                    while (rpos < rxml.length) {
+                        int rlt = rxml.index_of_char ('<', rpos);
+                        if (rlt < 0) break;
+                        int rgt = rxml.index_of_char ('>', rlt);
+                        if (rgt < 0) break;
+                        string rtag = rxml.substring (rlt + 1, rgt - rlt - 1).strip ();
+                        rpos = rgt + 1;
+                        if (rtag.has_prefix ("Relationship ")) {
+                            string? rid = extract_xml_attr (rtag, "Id");
+                            string? target = extract_xml_attr (rtag, "Target");
+                            if (rid != null && target != null) {
+                                string resolved = target;
+                                if (resolved.has_prefix ("../")) {
+                                    resolved = "ppt/" + resolved.substring (3);
+                                } else if (resolved.has_prefix ("/")) {
+                                    resolved = resolved.substring (1);
+                                } else if (!resolved.has_prefix ("ppt/")) {
+                                    resolved = "ppt/slides/" + resolved;
+                                }
+                                rels_map[rid] = resolved;
+                            }
+                        }
+                    }
+                }
+
+                // Collect shape text runs, transforms, fills, and images cleanly
                 bool in_t = false;
+                bool in_txbody = false;
                 var cur_text = new StringBuilder ();
                 int shape_idx = 0;
+                bool has_xfrm = false;
+                int64 xfrm_x = 0, xfrm_y = 0, xfrm_cx = 0, xfrm_cy = 0;
+                string? pic_embed_id = null;
+                string? fill_hex = null;
 
                 int pos = 0;
                 int len = xml.length;
@@ -332,32 +391,91 @@ namespace Belfalas.Services {
                     pos = gt + 1;
                     if (tag.length == 0 || tag.has_prefix ("?") || tag.has_prefix ("!")) continue;
 
-                    if (tag.has_prefix ("/")) {
-                        string ename = tag.substring (1).strip ();
+                    bool self_closing = tag.has_suffix ("/");
+                    string clean_tag = self_closing ? tag.substring (0, tag.length - 1).strip () : tag;
+
+                    if (clean_tag.has_prefix ("/")) {
+                        string ename = clean_tag.substring (1).strip ();
                         if (ename == "a:t") {
                             in_t = false;
+                        } else if (ename == "p:txBody") {
+                            in_txbody = false;
                         } else if (ename == "a:p" && cur_text.len > 0) {
                             cur_text.append_c ('\n');
                         } else if (ename == "p:sp") {
+                            double vx = has_xfrm ? ((double) xfrm_x / 4572.0 - 600.0) : -350.0;
+                            double vy = has_xfrm ? ((double) xfrm_y / 4572.0) : (180.0 + shape_idx * 320.0);
+                            double vw = has_xfrm ? double.max (40.0, (double) xfrm_cx / 4572.0) : 2200.0;
+                            double vh = has_xfrm ? double.max (40.0, (double) xfrm_cy / 4572.0) : 280.0;
                             string body = cur_text.str.strip ();
                             if (body.length > 0) {
                                 var item = new CanvasItemModel (CanvasItemType.TEXT);
-                                item.x = -350.0;
-                                item.y = 180.0 + shape_idx * 320.0;
-                                item.width = 2200.0;
-                                item.height = 280.0;
+                                item.x = vx;
+                                item.y = vy;
+                                item.width = vw;
+                                item.height = vh;
                                 item.text = body;
                                 item.color = "#1E1F24";
                                 item.font_size = (shape_idx == 0) ? 34 : 22;
                                 item.justification = 0;
                                 slide.items.add (item);
                                 shape_idx++;
+                            } else if (has_xfrm && fill_hex != null) {
+                                var shape = new CanvasItemModel (CanvasItemType.SHAPE);
+                                shape.x = vx;
+                                shape.y = vy;
+                                shape.width = vw;
+                                shape.height = vh;
+                                shape.background_color = "#" + fill_hex;
+                                slide.items.add (shape);
+                            }
+                        } else if (ename == "p:pic") {
+                            if (pic_embed_id != null && rels_map.has_key (pic_embed_id)) {
+                                string media_key = rels_map[pic_embed_id];
+                                if (zip.map.has_key (media_key)) {
+                                    var asset = pres.assets.add_bytes (zip.map[media_key], ext_from_name (media_key));
+                                    if (asset != null) {
+                                        var img = new CanvasItemModel (CanvasItemType.IMAGE);
+                                        img.x = has_xfrm ? ((double) xfrm_x / 4572.0 - 600.0) : 100.0;
+                                        img.y = has_xfrm ? ((double) xfrm_y / 4572.0) : 100.0;
+                                        img.width = has_xfrm ? double.max (40.0, (double) xfrm_cx / 4572.0) : 800.0;
+                                        img.height = has_xfrm ? double.max (40.0, (double) xfrm_cy / 4572.0) : 600.0;
+                                        img.asset_id = asset.id;
+                                        slide.items.add (img);
+                                    }
+                                }
                             }
                         }
-                    } else if (!tag.has_suffix ("/")) {
-                        string ename = tag.split (" ")[0];
-                        if (ename == "p:sp") cur_text.truncate (0);
-                        else if (ename == "a:t") in_t = true;
+                    } else {
+                        string ename = clean_tag.split (" ")[0];
+                        if (ename == "p:sp" || ename == "p:pic") {
+                            cur_text.truncate (0);
+                            has_xfrm = false;
+                            xfrm_x = 0; xfrm_y = 0; xfrm_cx = 0; xfrm_cy = 0;
+                            pic_embed_id = null;
+                            fill_hex = null;
+                            in_txbody = false;
+                        } else if (ename == "p:txBody") {
+                            if (!self_closing) in_txbody = true;
+                        } else if (ename == "a:t") {
+                            if (!self_closing) in_t = true;
+                        } else if (ename == "a:off") {
+                            string? ax = extract_xml_attr (clean_tag, "x");
+                            string? ay = extract_xml_attr (clean_tag, "y");
+                            if (ax != null) int64.try_parse (ax, out xfrm_x);
+                            if (ay != null) int64.try_parse (ay, out xfrm_y);
+                            has_xfrm = true;
+                        } else if (ename == "a:ext") {
+                            string? acx = extract_xml_attr (clean_tag, "cx");
+                            string? acy = extract_xml_attr (clean_tag, "cy");
+                            if (acx != null) int64.try_parse (acx, out xfrm_cx);
+                            if (acy != null) int64.try_parse (acy, out xfrm_cy);
+                            has_xfrm = true;
+                        } else if (ename == "a:blip") {
+                            pic_embed_id = extract_xml_attr (clean_tag, "r:embed");
+                        } else if (ename == "a:srgbClr" && !in_txbody && fill_hex == null) {
+                            fill_hex = extract_xml_attr (clean_tag, "val");
+                        }
                     }
                 }
                 pres.slides.add (slide);
@@ -430,40 +548,92 @@ namespace Belfalas.Services {
             entries["ppt/theme/theme1.xml"] = new GLib.Bytes ("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Belfalas"><a:themeElements><a:clrScheme name="Belfalas"><a:dk1><a:srgbClr val="1E1F24"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="2E3440"/></a:dk2><a:lt2><a:srgbClr val="ECEFF4"/></a:lt2><a:accent1><a:srgbClr val="3584E4"/></a:accent1><a:accent2><a:srgbClr val="33D17A"/></a:accent2><a:accent3><a:srgbClr val="F6D32D"/></a:accent3><a:accent4><a:srgbClr val="FF7800"/></a:accent4><a:accent5><a:srgbClr val="9141AC"/></a:accent5><a:accent6><a:srgbClr val="E01B24"/></a:accent6><a:hlink><a:srgbClr val="3584E4"/></a:hlink><a:folHlink><a:srgbClr val="9141AC"/></a:folHlink></a:clrScheme><a:fontScheme name="Belfalas"><a:majorFont><a:latin typeface="Sans"/></a:majorFont><a:minorFont><a:latin typeface="Sans"/></a:minorFont></a:fontScheme><a:fmtScheme name="Belfalas"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>""".data);
 
+            var media_map = new Gee.HashMap<string, string> ();
+            var media_exts = new Gee.HashSet<string> ();
+            int media_counter = 1;
+
             for (int i = 0; i < slide_count; i++) {
                 var sxml = new StringBuilder ();
-                sxml.append ("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<p:sld xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>\n");
+                sxml.append ("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<p:sld xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>\n");
+                var slide_rels = new StringBuilder ();
+                slide_rels.append ("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/>");
+                int next_rid = 2;
+
                 if (pres.engine == EngineKind.CANVAS && i < pres.slides.size) {
                     int sp_id = 2;
                     foreach (var item in pres.slides[i].items) {
+                        int64 ex = (int64) ((item.x + 600.0) * 4572.0);
+                        int64 ey = (int64) (item.y * 4572.0);
+                        int64 ew = (int64) double.max (914400.0, item.width * 4572.0);
+                        int64 eh = (int64) double.max (457200.0, item.height * 4572.0);
+
                         if (item.item_type == CanvasItemType.TEXT) {
-                            int64 ex = (int64) ((item.x + 600.0) * 4572.0);
-                            int64 ey = (int64) (item.y * 4572.0);
-                            int64 ew = (int64) double.max (914400.0, item.width * 4572.0);
-                            int64 eh = (int64) double.max (457200.0, item.height * 4572.0);
                             string[] lines = item.text.split ("\n");
                             var paras = new StringBuilder ();
+                            string algn = pptx_align (item.justification);
+                            string fhex = hex6 (item.color, "1E1F24");
                             foreach (string line in lines) {
-                                paras.append_printf ("<a:p><a:r><a:rPr sz=\"%d\"/><a:t>%s</a:t></a:r></a:p>",
-                                    item.font_size * 100, GLib.Markup.escape_text (line));
+                                paras.append_printf ("<a:p><a:pPr algn=\"%s\"/><a:r><a:rPr sz=\"%d\"><a:solidFill><a:srgbClr val=\"%s\"/></a:solidFill></a:rPr><a:t>%s</a:t></a:r></a:p>",
+                                    algn, item.font_size * 100, fhex, GLib.Markup.escape_text (line));
                             }
                             if (lines.length == 0) {
-                                paras.append_printf ("<a:p><a:r><a:rPr sz=\"%d\"/><a:t></a:t></a:r></a:p>", item.font_size * 100);
+                                paras.append_printf ("<a:p><a:pPr algn=\"%s\"/><a:r><a:rPr sz=\"%d\"><a:solidFill><a:srgbClr val=\"%s\"/></a:solidFill></a:rPr><a:t></a:t></a:r></a:p>",
+                                    algn, item.font_size * 100, fhex);
                             }
                             sxml.append_printf ("<p:sp><p:nvSpPr><p:cNvPr id=\"%d\" name=\"Text%d\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"%lld\" y=\"%lld\"/><a:ext cx=\"%lld\" cy=\"%lld\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>%s</p:txBody></p:sp>\n",
                                 sp_id, sp_id, ex, ey, ew, eh, paras.str);
                             sp_id++;
+                        } else if (item.item_type == CanvasItemType.SHAPE) {
+                            string prst = pptx_prst_for_shape (item);
+                            string fill_hex = hex6 (item.background_color, "3584E4");
+                            sxml.append_printf ("<p:sp><p:nvSpPr><p:cNvPr id=\"%d\" name=\"Shape%d\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"%lld\" y=\"%lld\"/><a:ext cx=\"%lld\" cy=\"%lld\"/></a:xfrm><a:prstGeom prst=\"%s\"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val=\"%s\"/></a:solidFill></p:spPr></p:sp>\n",
+                                sp_id, sp_id, ex, ey, ew, eh, prst, fill_hex);
+                            sp_id++;
+                        } else if (item.item_type == CanvasItemType.IMAGE) {
+                            var asset = pres.assets.get_by_id (item.asset_id);
+                            if (asset != null) {
+                                string mpath;
+                                if (media_map.has_key (asset.id)) {
+                                    mpath = media_map[asset.id];
+                                } else {
+                                    string ext = ext_from_name (asset.filename);
+                                    mpath = "ppt/media/image%d.%s".printf (media_counter++, ext);
+                                    media_map[asset.id] = mpath;
+                                    media_exts.add (ext);
+                                    order.add (mpath);
+                                    entries[mpath] = asset.data;
+                                }
+                                string rid = "rId%d".printf (next_rid++);
+                                slide_rels.append_printf ("<Relationship Id=\"%s\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../media/%s\"/>",
+                                    rid, Path.get_basename (mpath));
+                                sxml.append_printf ("<p:pic><p:nvPicPr><p:cNvPr id=\"%d\" name=\"Image%d\"/><p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed=\"%s\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x=\"%lld\" y=\"%lld\"/><a:ext cx=\"%lld\" cy=\"%lld\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>\n",
+                                    sp_id, sp_id, rid, ex, ey, ew, eh);
+                                sp_id++;
+                            }
                         }
                     }
                 }
                 sxml.append ("</p:spTree></p:cSld></p:sld>");
+                slide_rels.append ("</Relationships>");
                 string path = "ppt/slides/slide%d.xml".printf (i + 1);
                 order.add (path);
                 entries[path] = new GLib.Bytes (sxml.str.data);
                 string rels_path = "ppt/slides/_rels/slide%d.xml.rels".printf (i + 1);
                 order.add (rels_path);
-                entries[rels_path] = new GLib.Bytes ("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>""".data);
+                entries[rels_path] = new GLib.Bytes (slide_rels.str.data);
+            }
+
+            if (media_exts.size > 0) {
+                var ct_extra = new StringBuilder ();
+                foreach (string ext in media_exts) {
+                    string mime_t = (ext == "jpg" || ext == "jpeg") ? "image/jpeg"
+                        : (ext == "webp") ? "image/webp"
+                        : (ext == "svg") ? "image/svg+xml"
+                        : "image/png";
+                    ct_extra.append_printf ("<Default Extension=\"%s\" ContentType=\"%s\"/>\n", ext, mime_t);
+                }
+                string ct_str = bytes_to_string (entries["[Content_Types].xml"]).replace ("</Types>", ct_extra.str + "</Types>");
+                entries["[Content_Types].xml"] = new GLib.Bytes (ct_str.data);
             }
 
             write_zip_entries (dest, order, entries);
@@ -504,6 +674,19 @@ namespace Belfalas.Services {
                         return Cairo.Status.SUCCESS;
                     });
                     var asset = pres.assets.add_bytes (new GLib.Bytes (png_buf.data), "png", "image/png");
+                    if (asset != null) {
+                        var slide = new SlideModel ();
+                        var img = new CanvasItemModel (CanvasItemType.IMAGE);
+                        img.x = -583.0; img.y = 0.0; img.width = 2666.0; img.height = 1500.0;
+                        img.asset_id = asset.id;
+                        slide.items.add (img);
+                        pres.slides.add (slide);
+                    }
+                }
+            } else if (zip.map.has_key ("preview.jpg") || zip.map.has_key ("QuickLook/Thumbnail.jpg")) {
+                var jbytes = zip.map["preview.jpg"] ?? zip.map["QuickLook/Thumbnail.jpg"];
+                var asset = pres.assets.add_bytes (jbytes, "jpg", "image/jpeg");
+                if (asset != null) {
                     var slide = new SlideModel ();
                     var img = new CanvasItemModel (CanvasItemType.IMAGE);
                     img.x = -583.0; img.y = 0.0; img.width = 2666.0; img.height = 1500.0;
@@ -511,15 +694,6 @@ namespace Belfalas.Services {
                     slide.items.add (img);
                     pres.slides.add (slide);
                 }
-            } else if (zip.map.has_key ("preview.jpg") || zip.map.has_key ("QuickLook/Thumbnail.jpg")) {
-                var jbytes = zip.map["preview.jpg"] ?? zip.map["QuickLook/Thumbnail.jpg"];
-                var asset = pres.assets.add_bytes (jbytes, "jpg", "image/jpeg");
-                var slide = new SlideModel ();
-                var img = new CanvasItemModel (CanvasItemType.IMAGE);
-                img.x = -583.0; img.y = 0.0; img.width = 2666.0; img.height = 1500.0;
-                img.asset_id = asset.id;
-                slide.items.add (img);
-                pres.slides.add (slide);
             }
 
             if (pres.slides.size == 0) {
@@ -603,6 +777,44 @@ namespace Belfalas.Services {
             } finally {
                 clean_dir (workdir);
             }
+        }
+
+        private static string hex6 (string? color, string fallback = "1E1F24") {
+            if (color == null) return fallback;
+            string s = color.strip ();
+            if (s.has_prefix ("#")) s = s.substring (1);
+            if (s.length == 3) {
+                s = "%c%c%c%c%c%c".printf (s[0], s[0], s[1], s[1], s[2], s[2]);
+            }
+            if (s.length >= 6) {
+                string cand = s.substring (0, 6).up ();
+                bool ok = true;
+                for (int i = 0; i < 6; i++) {
+                    if (!cand[i].isxdigit ()) { ok = false; break; }
+                }
+                if (ok) return cand;
+            }
+            return fallback;
+        }
+
+        private static string pptx_align (int justification) {
+            switch (justification) {
+                case 1: return "ctr";
+                case 2: return "r";
+                case 3: return "just";
+                default: return "l";
+            }
+        }
+
+        private static string pptx_prst_for_shape (CanvasItemModel item) {
+            if (item.border_radius > 0) {
+                double min_dim = double.min (item.width, item.height);
+                if (item.border_radius >= (int) (min_dim / 2.0) && Math.fabs (item.width - item.height) < 10.0) {
+                    return "ellipse";
+                }
+                return "roundRect";
+            }
+            return "rect";
         }
 
         private static string? extract_xml_attr (string tag, string attr_name) {

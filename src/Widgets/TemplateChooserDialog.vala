@@ -67,6 +67,7 @@ namespace Belfalas.Widgets {
             create_btn.add_css_class ("suggested-action");
             create_btn.clicked.connect (on_create_clicked);
             header.pack_end (create_btn);
+            this.default_widget = create_btn;
 
             toolbar_view.add_top_bar (header);
 
@@ -183,6 +184,16 @@ namespace Belfalas.Widgets {
                         selected_theme_id = pid;
                     }
                 });
+                var dbl_click = new Gtk.GestureClick ();
+                dbl_click.set_button (Gdk.BUTTON_PRIMARY);
+                dbl_click.pressed.connect ((n_press, x, y) => {
+                    if (n_press == 2) {
+                        selected_theme_id = pid;
+                        card_btn.active = true;
+                        on_create_clicked ();
+                    }
+                });
+                card_btn.add_controller (dbl_click);
                 theme_buttons.add (card_btn);
                 flow.append (card_btn);
             }
@@ -197,6 +208,21 @@ namespace Belfalas.Widgets {
 
             toolbar_view.content = root;
             this.child = toolbar_view;
+        }
+
+        public void set_engine (EngineKind kind) {
+            switch (kind) {
+                case EngineKind.WEB_MARKDOWN:
+                    engine_stack.visible_child_name = "web";
+                    break;
+                case EngineKind.LATEX_BEAMER:
+                    engine_stack.visible_child_name = "beamer";
+                    break;
+                case EngineKind.CANVAS:
+                default:
+                    engine_stack.visible_child_name = "canvas";
+                    break;
+            }
         }
 
         private Gtk.Widget build_canvas_options () {

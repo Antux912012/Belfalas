@@ -262,6 +262,10 @@ namespace Belfalas.Services {
                     else if (name.has_suffix (".svg")) ext = "svg";
 
                     var asset = pres.assets.add_bytes (new GLib.Bytes (data), ext);
+                    if (asset == null) {
+                        win.show_toast ("Failed to import image asset");
+                        return;
+                    }
                     if (replace_target != null) {
                         replace_target.asset_id = asset.id;
                         win.mark_dirty ();
@@ -538,6 +542,7 @@ namespace Belfalas.Services {
             ulong aud_exit_id = 0;
             ulong aud_close_id = 0;
             ulong aud_laser_id = 0;
+            ulong aud_blank_id = 0;
             ulong pres_next_id = 0;
             ulong pres_prev_id = 0;
             ulong pres_jump_id = 0;
@@ -559,6 +564,7 @@ namespace Belfalas.Services {
                 if (aud_exit_id != 0) audience.disconnect (aud_exit_id);
                 if (aud_close_id != 0) audience.disconnect (aud_close_id);
                 if (aud_laser_id != 0) audience.disconnect (aud_laser_id);
+                if (aud_blank_id != 0) audience.disconnect (aud_blank_id);
 
                 if (presenter != null) {
                     if (pres_next_id != 0) presenter.disconnect (pres_next_id);
@@ -592,10 +598,11 @@ namespace Belfalas.Services {
                     step_idx = 0;
                     render_current ();
                 });
-                pres_black_id = presenter.blackout_toggled.connect (() => audience.set_blank_mode (ScreenBlankMode.BLACKOUT));
-                pres_white_id = presenter.whiteout_toggled.connect (() => audience.set_blank_mode (ScreenBlankMode.WHITEOUT));
+                pres_black_id = presenter.blackout_toggled.connect (() => audience.toggle_blank_mode (ScreenBlankMode.BLACKOUT));
+                pres_white_id = presenter.whiteout_toggled.connect (() => audience.toggle_blank_mode (ScreenBlankMode.WHITEOUT));
                 pres_laser_id = presenter.laser_moved.connect ((nx, ny, vis) => audience.set_laser_position (nx, ny, vis));
                 aud_laser_id = audience.laser_toggled.connect ((act) => presenter.sync_laser_toggle (act));
+                aud_blank_id = audience.blank_mode_changed.connect ((mode) => presenter.sync_blank_mode (mode));
                 pres_exit_id = presenter.exit_requested.connect (() => stop_all ());
                 pres_close_id = presenter.close_request.connect (() => { stop_all (); return false; });
                 presenter.present ();

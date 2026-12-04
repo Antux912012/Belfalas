@@ -115,8 +115,15 @@ namespace Belfalas.Engines.Canvas {
             queue_draw ();
         }
 
+        protected override bool is_editing () {
+            return editing;
+        }
+
         protected override void allocate_extra_children (int width, int height, int baseline) {
             if (edit_scroller != null && edit_scroller.visible) {
+                int min_w, nat_w, min_h, nat_h;
+                edit_scroller.measure (Gtk.Orientation.HORIZONTAL, -1, out min_w, out nat_w, null, null);
+                edit_scroller.measure (Gtk.Orientation.VERTICAL, width, out min_h, out nat_h, null, null);
                 edit_scroller.allocate (width, height, baseline, null);
             }
         }
