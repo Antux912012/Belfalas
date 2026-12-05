@@ -14,3 +14,9 @@ debian/debhelper-build-stamp
 *.swp
 *~
 .DS_Store
+
+# Snap build artifacts
+*.snap
+prime/
+stage/
+parts/

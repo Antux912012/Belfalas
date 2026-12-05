@@ -23,7 +23,7 @@ Build-Depends:
  pkgconf,
  valac,
 Standards-Version: 4.7.0
-Homepage: https://github.com/antonio/Belfalas
+Homepage: https://github.com/Antux912012/Belfalas
 Rules-Requires-Root: no
 
 Package: belfalas
