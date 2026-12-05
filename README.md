@@ -4,6 +4,18 @@
   <img src="data/icons/io.github.Antux912012.Belfalas.svg" width="128" height="128" alt="Belfalas icon"/>
 </p>
 
+<p align="center">
+  <a href="https://antux912012.github.io/Belfalas/"><img src="https://img.shields.io/badge/Website-Landing%20Page-3584e4?style=flat-square&logo=googlechrome&logoColor=white" alt="Landing Page"/></a>
+  <a href="https://flatpark.org/apps/io.github.Antux912012.Belfalas/"><img src="https://img.shields.io/badge/Flatpark-io.github.Antux912012.Belfalas-4B89AC?style=flat-square&logo=flatpak&logoColor=white" alt="FlatPark"/></a>
+  <a href="https://github.com/Antux912012/Belfalas/releases/tag/v1.2.0"><img src="https://img.shields.io/badge/Release-v1.2.0-blue?style=flat-square" alt="Release v1.2.0"/></a>
+  <img src="https://img.shields.io/badge/GTK4%20%2F%20Libadwaita-1.8%2B-blue?style=flat-square" alt="GTK4 / Libadwaita"/>
+  <img src="https://img.shields.io/badge/License-GPL--3.0--or--later-brightgreen?style=flat-square" alt="GPL-3.0-or-later"/>
+</p>
+
+<p align="center">
+  <a href="https://snapcraft.io/belfalas"><img src="https://snapcraft.io/en/dark/install.svg" alt="Get it from the Snap Store"/></a>
+</p>
+
 **Belfalas** is a modern **GTK 4 / Libadwaita / Vala** presentation studio for GNU/Linux — the successor to Felipe Escoto's [Spice-Up](https://github.com/Philip-Scott/Spice-up), rebuilt from the ground up for Wayland, Flatpak, and modern hardware (tuned to stay fast from Intel 4th-gen Haswell iGPUs upward).
 
 ## Features
@@ -35,20 +47,34 @@ PROJECT_DIR=/home/antonio/Projects/Belfalas /home/antonio/Projects/debian-vala-b
 - `libcmark-gfm`, `libcmark-gfm-extensions`, `libarchive`, `json-glib-1.0`, `gee-0.8`
 - Optional runtime for LaTeX Beamer compilation: `texlive-latex-base`, `texlive-latex-recommended`, `texlive-pictures`, `texlive-fonts-recommended`
 
-## Packaging
+## Packaging & Installation
 
-- **Debian `.deb`:**
+- **Snap Store (Snapcraft, `strict` confinement on `core26`):**
+  ```bash
+  sudo snap install belfalas
+  ```
+  Page: https://snapcraft.io/belfalas
+- **Flatpak (FlatPark):**
+  ```bash
+  flatpak remote-add --if-not-exists flatpark https://dl.flatpark.org/flatpark.flatpakrepo
+  flatpak install flatpark io.github.Antux912012.Belfalas
+  ```
+  Page: https://flatpark.org/apps/io.github.Antux912012.Belfalas/
+- **Debian / Ubuntu (`.deb`):**
   ```bash
   dpkg-buildpackage -us -uc -b
   ```
-- **Flatpak (Flathub-compliant):**
+- **Fedora / RHEL (`.rpm`):**
+  ```bash
+  rpmbuild -ba packaging/belfalas.spec
+  ```
+- **Arch Linux (AUR `PKGBUILD`):**
+  ```bash
+  cd packaging && makepkg -si
+  ```
+- **Flatpak local build:**
   ```bash
   flatpak-builder --user --disable-rofiles-fuse --force-clean --repo=repo build-flatpak io.github.Antux912012.Belfalas.yml
-  ```
-- **Snap (Snapcraft / Snap Store, `strict` confinement on `core26`):**
-  ```bash
-  # Install from Snap Store (when published) or locally:
-  sudo snap install --dangerous belfalas_*.snap
   ```
   Build reproducibly in an `ubuntu:latest` Podman container:
   ```bash
