@@ -1,0 +1,35 @@
+pkgbase = belfalas
+	pkgdesc = Modern GTK4 and Libadwaita presentation studio for visual, Markdown, and LaTeX Beamer decks
+	pkgver = 1.2.0
+	pkgrel = 1
+	url = https://github.com/Antux912012/Belfalas
+	arch = x86_64
+	license = GPL-3.0-or-later
+	makedepends = meson>=0.59
+	makedepends = ninja
+	makedepends = vala>=0.56
+	makedepends = pkgconf
+	makedepends = gcc
+	makedepends = gettext
+	depends = gtk4>=4.14
+	depends = libadwaita>=1.5
+	depends = gtksourceview5
+	depends = webkitgtk-6.0
+	depends = poppler-glib
+	depends = libarchive
+	depends = cmark-gfm
+	depends = libgee
+	depends = json-glib
+	depends = libsoup3
+	depends = cairo
+	depends = pango
+	depends = glib2
+	depends = hicolor-icon-theme
+	optdepends = texlive-bin: LaTeX Beamer PDF compilation and BibTeX/Biber citations
+	optdepends = texlive-latexextra: Additional Beamer themes and pgfpages handouts
+	optdepends = ollama: Local AI inference for Elrond AI assistant
+	optdepends = llama.cpp: Local GGUF model inference for Elrond AI assistant
+	source = belfalas-1.2.0.tar.gz::https://github.com/Antux912012/Belfalas/archive/refs/tags/v1.2.0.tar.gz
+	sha256sums = ee1bafdeab5f7ebed39d8bed01c6f3a8a7ffc7c810e0924bddaf19dfa3e556f6
+
+pkgname = belfalas

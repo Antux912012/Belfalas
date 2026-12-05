@@ -37,7 +37,7 @@ makedepends=(
     'gettext'
 )
 source=("$pkgname-$pkgver.tar.gz::https://github.com/Antux912012/Belfalas/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('ee1bafdeab5f7ebed39d8bed01c6f3a8a7ffc7c810e0924bddaf19dfa3e556f6')
 
 build() {
     cd "$srcdir/Belfalas-$pkgver"
