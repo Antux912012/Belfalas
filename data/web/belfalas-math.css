@@ -1,0 +1,209 @@
+/* Copyright (c) 2026 Belfalas Contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+
+.belfalas-math-inline,
+.math-inline {
+  font-family: "STIX Two Math", "Latin Modern Math", "Cambria Math", "DejaVu Serif", Georgia, serif;
+  font-style: italic;
+  display: inline-flex;
+  align-items: baseline;
+  vertical-align: baseline;
+  line-height: 1.15;
+  gap: 0.04em;
+}
+
+.belfalas-math-display,
+.math-display {
+  font-family: "STIX Two Math", "Latin Modern Math", "Cambria Math", "DejaVu Serif", Georgia, serif;
+  font-style: italic;
+  display: block;
+  text-align: center;
+  margin: 0.75em auto;
+  padding: 0.35em 0.6em;
+  font-size: 1.18em;
+  line-height: 1.35;
+  overflow-x: auto;
+}
+
+.bm-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 0.05em;
+}
+
+.bm-frac,
+.math-frac {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+  text-align: center;
+  font-size: 0.84em;
+  line-height: 1.1;
+  margin: 0 0.16em;
+}
+
+.bm-num,
+.math-num {
+  display: block;
+  width: 100%;
+  border-bottom: 1.25px solid currentColor;
+  padding: 0.05em 0.24em 0.1em;
+}
+
+.bm-den,
+.math-den {
+  display: block;
+  width: 100%;
+  padding: 0.1em 0.24em 0.05em;
+}
+
+.bm-sqrt {
+  display: inline-flex;
+  align-items: stretch;
+  vertical-align: middle;
+  margin: 0 0.08em;
+}
+
+.bm-sqrt-root {
+  font-size: 0.62em;
+  align-self: flex-start;
+  margin-right: -0.15em;
+  margin-top: -0.15em;
+}
+
+.bm-sqrt-rad {
+  font-style: normal;
+  font-size: 1.12em;
+  line-height: 1;
+  padding-right: 0.02em;
+}
+
+.bm-sqrt-body {
+  display: inline-flex;
+  align-items: center;
+  border-top: 1.25px solid currentColor;
+  padding: 0.05em 0.16em 0;
+}
+
+.bm-limits {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+  line-height: 1;
+  margin: 0 0.14em;
+}
+
+.bm-limit-sup,
+.bm-limit-sub {
+  font-size: 0.64em;
+  line-height: 1.05;
+}
+
+.bm-limit-core {
+  font-style: normal;
+  font-size: 1.32em;
+  line-height: 1.05;
+}
+
+.bm-scripted {
+  display: inline-flex;
+  align-items: baseline;
+}
+
+.bm-supsub {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  vertical-align: middle;
+  font-size: 0.7em;
+  line-height: 1;
+  margin-left: 0.04em;
+}
+
+.bm-sup {
+  font-size: 0.72em;
+  vertical-align: super;
+  line-height: 1;
+}
+
+.bm-sub {
+  font-size: 0.72em;
+  vertical-align: sub;
+  line-height: 1;
+}
+
+.bm-accent {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1;
+}
+
+.bm-accent-mark {
+  font-style: normal;
+  font-size: 0.68em;
+  line-height: 0.65;
+  margin-bottom: -0.08em;
+  user-select: none;
+}
+
+.bm-bar-line {
+  display: inline-block;
+  border-top: 1.25px solid currentColor;
+  padding-top: 0.06em;
+}
+
+.bm-rm,
+.bm-func,
+.math-text {
+  font-style: normal;
+  font-family: var(--font-body, system-ui, sans-serif);
+}
+
+.bm-func {
+  font-family: "STIX Two Math", "Latin Modern Math", Georgia, serif;
+  margin: 0 0.12em;
+}
+
+.bm-bf {
+  font-weight: 700;
+  font-style: normal;
+}
+
+.bm-op {
+  font-style: normal;
+  margin: 0 0.16em;
+}
+
+.bm-matrix {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  margin: 0 0.12em;
+}
+
+.bm-matrix-delim {
+  font-style: normal;
+  font-size: 1.6em;
+  font-weight: 300;
+  line-height: 1;
+  padding: 0 0.06em;
+}
+
+.bm-matrix-grid {
+  display: inline-grid;
+  gap: 0.2em 0.55em;
+  text-align: center;
+  padding: 0.1em 0.15em;
+}
+
+.bm-multiline {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.28em;
+}

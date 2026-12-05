@@ -29,6 +29,11 @@
     <mediatype>application/x-spiceup</mediatype>
   </provides>
   <releases>
+    <release version="1.2.0" date="2026-12-05">
+      <description>
+        <p>Major scientific and Keynote-parity release: Slide Masters and Custom Layouts, native GTK4/GSK Vulkan/OpenGL rendering pipeline with SlideTextureCache, 60/120Hz Magic Move and 3D Cube Rotate transitions, multi-select marquee, alignment grid, rotation/grouping/locking/z-order, fading laser trail and live ink annotations, offline math and Mermaid diagrams, Canvas tables/charts/equations, Beamer BibTeX/Biber and handout mode, MarkupParser PPTX/ODP interop, multi-up PDF handouts, PNG/SVG/HTML5 exports, Command Palette (Ctrl+K), docked Elrond AI panel (Ctrl+Shift+E), Slide Sorter, Find &amp; Replace, and updated lighthouse icon.</p>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-12-04">
       <description>
         <p>Keynote-style slide transitions (Dissolve, Push, Move In, Reveal, Zoom In, Cube Rotate, Magic Fade) &amp; object build animations, 28 curated open-source fonts + System Font picker, Vulkan/OpenGL/Software GPU acceleration &amp; Animation Physics controls, Libadwaita/GTK4/Pantheon DE HIG micro-animations, and Imladris-parity Elrond AI management (hardware probe, Vulkan-to-CPU llama-server fallback, GGUF model manager, HTTP 429 quota failover, and Amazon Ergo open-weight support).</p>

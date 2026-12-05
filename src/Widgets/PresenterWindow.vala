@@ -5,6 +5,117 @@ using Belfalas.Services;
 
 namespace Belfalas.Widgets {
 
+    private class PresenterOverlayWidget : Gtk.Widget {
+        public bool laser_visible { get; set; default = false; }
+        public double laser_nx { get; set; default = 0.5; }
+        public double laser_ny { get; set; default = 0.5; }
+        public double slide_aspect { get; set; default = 16.0 / 9.0; }
+
+        private Gee.ArrayList<InkStroke> strokes = new Gee.ArrayList<InkStroke> ();
+        private InkStroke? live_stroke = null;
+
+        construct {
+            hexpand = true;
+            vexpand = true;
+            can_target = false;
+        }
+
+        public void set_ink_strokes (Gee.ArrayList<InkStroke> list, InkStroke? live = null) {
+            strokes.clear ();
+            strokes.add_all (list);
+            live_stroke = live;
+            queue_draw ();
+        }
+
+        private void render_stroke (
+            Gtk.Snapshot snapshot,
+            InkStroke s,
+            float fx,
+            float fy,
+            float fw,
+            float fh
+        ) {
+            if (s.points.size == 0) return;
+
+            Gdk.RGBA rgba;
+            if (!Utils.parse_rgba (s.color_hex, out rgba)) {
+                rgba = Gdk.RGBA () { red = 0.88f, green = 0.11f, blue = 0.14f, alpha = 1.0f };
+            }
+            rgba.alpha = s.is_highlighter ? 0.36f : 0.96f;
+
+            float line_w = (float) Math.fmax (1.5, s.width * ((double) fw / 1280.0));
+            if (s.points.size == 1) {
+                var pt = s.points[0];
+                float cx = fx + (float) (pt.nx * fw);
+                float cy = fy + (float) (pt.ny * fh);
+                float r = line_w * 0.5f;
+                var dot_rect = Graphene.Rect () {
+                    origin = Graphene.Point () { x = cx - r, y = cy - r },
+                    size = Graphene.Size () { width = line_w, height = line_w }
+                };
+                snapshot.push_rounded_clip (Gsk.RoundedRect ().init_from_rect (dot_rect, r));
+                snapshot.append_color (rgba, dot_rect);
+                snapshot.pop ();
+                return;
+            }
+
+            var pb = new Gsk.PathBuilder ();
+            var first = s.points[0];
+            pb.move_to (fx + (float) (first.nx * fw), fy + (float) (first.ny * fh));
+            for (int i = 1; i < s.points.size; i++) {
+                var p = s.points[i];
+                pb.line_to (fx + (float) (p.nx * fw), fy + (float) (p.ny * fh));
+            }
+            var gsk_stroke = new Gsk.Stroke (line_w);
+            gsk_stroke.set_line_cap (Gsk.LineCap.ROUND);
+            gsk_stroke.set_line_join (Gsk.LineJoin.ROUND);
+            snapshot.append_stroke (pb.to_path (), gsk_stroke, rgba);
+        }
+
+        protected override void snapshot (Gtk.Snapshot snapshot) {
+            int w = get_width ();
+            int h = get_height ();
+            if (w <= 0 || h <= 0) return;
+
+            double asp = (slide_aspect > 0.01) ? slide_aspect : (16.0 / 9.0);
+            double scale = Math.fmin ((double) w / asp, (double) h);
+            float fw = (float) (asp * scale);
+            float fh = (float) scale;
+            float fx = ((float) w - fw) * 0.5f;
+            float fy = ((float) h - fh) * 0.5f;
+
+            if (strokes.size > 0 || live_stroke != null) {
+                var slide_rect = Graphene.Rect () {
+                    origin = Graphene.Point () { x = fx, y = fy },
+                    size = Graphene.Size () { width = fw, height = fh }
+                };
+                snapshot.push_clip (slide_rect);
+                foreach (var s in strokes) {
+                    render_stroke (snapshot, s, fx, fy, fw, fh);
+                }
+                if (live_stroke != null) {
+                    render_stroke (snapshot, live_stroke, fx, fy, fw, fh);
+                }
+                snapshot.pop ();
+            }
+
+            if (laser_visible) {
+                float px = fx + (float) (laser_nx.clamp (0.0, 1.0) * fw);
+                float py = fy + (float) (laser_ny.clamp (0.0, 1.0) * fh);
+                var dot_rect = Graphene.Rect () {
+                    origin = Graphene.Point () { x = px - 6.0f, y = py - 6.0f },
+                    size = Graphene.Size () { width = 12.0f, height = 12.0f }
+                };
+                snapshot.push_rounded_clip (Gsk.RoundedRect ().init_from_rect (dot_rect, 6.0f));
+                snapshot.append_color (
+                    Gdk.RGBA () { red = 0.95f, green = 0.15f, blue = 0.15f, alpha = 0.92f },
+                    dot_rect
+                );
+                snapshot.pop ();
+            }
+        }
+    }
+
     public class PresenterWindow : Adw.Window {
         public signal void next_requested ();
         public signal void prev_requested ();
@@ -12,12 +123,17 @@ namespace Belfalas.Widgets {
         public signal void blackout_toggled ();
         public signal void whiteout_toggled ();
         public signal void laser_moved (double nx, double ny, bool visible);
+        public signal void ink_stroke_started (InkStroke stroke);
+        public signal void ink_stroke_updated (InkStroke stroke);
+        public signal void ink_stroke_finished (InkStroke stroke);
+        public signal void ink_undo_requested ();
+        public signal void ink_clear_requested ();
         public signal void exit_requested ();
         public signal void swap_displays_requested ();
 
         private Gtk.Overlay cur_overlay;
         private Gtk.Picture current_picture;
-        private Gtk.DrawingArea laser_preview_overlay;
+        private PresenterOverlayWidget preview_overlay;
         private Gtk.Picture next_picture;
         private Gtk.Label slide_counter_lbl;
         private Gtk.Button swap_btn;
@@ -44,6 +160,16 @@ namespace Belfalas.Widgets {
         private bool syncing_blank = false;
 
         private Gtk.ToggleButton laser_toggle;
+        private Gtk.ToggleButton pen_toggle;
+        private Gtk.ToggleButton highlighter_toggle;
+        private Gtk.MenuButton ink_color_btn;
+        private bool syncing_tools = false;
+        private string ink_color_hex = "#E01B24";
+        private InkStroke? active_ink_stroke = null;
+        private double last_ink_nx = -1.0;
+        private double last_ink_ny = -1.0;
+
+        private double slide_aspect = 16.0 / 9.0;
         private double pad_nx = 0.5;
         private double pad_ny = 0.5;
         private bool pad_hovered = false;
@@ -186,7 +312,7 @@ namespace Belfalas.Widgets {
             clock_bar.append (timer_box);
             main_box.append (clock_bar);
 
-            // Middle: Current Slide + Right column (Next Slide + Laser Pad)
+            // Middle: Current Slide + Right column (Next Slide)
             var panes = new Gtk.Paned (Gtk.Orientation.HORIZONTAL);
             panes.vexpand = true;
             panes.wide_handle = true;
@@ -198,20 +324,93 @@ namespace Belfalas.Widgets {
             var current_col = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
             current_col.hexpand = true;
 
-            var cur_header = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
+            var cur_header = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
             var cur_lbl = new Gtk.Label ("Current Slide");
             cur_lbl.add_css_class ("heading");
             cur_lbl.hexpand = true;
             cur_lbl.xalign = 0.0f;
+            cur_header.append (cur_lbl);
+
+            // Annotation tools: Laser, Pen, Highlighter, Color, Undo Ink, Clear Ink
+            var tools_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
+            tools_box.add_css_class ("linked");
+
             laser_toggle = new Gtk.ToggleButton ();
             laser_toggle.label = "Laser (L)";
-            laser_toggle.tooltip_text = "Toggle Laser Pointer on Current Slide (L)";
+            laser_toggle.tooltip_text = "Toggle Laser Pointer (L)";
             laser_toggle.toggled.connect (() => {
-                laser_moved (pad_nx, pad_ny, laser_toggle.active && pad_hovered);
-                laser_preview_overlay.queue_draw ();
+                if (syncing_tools) return;
+                if (laser_toggle.active) {
+                    syncing_tools = true;
+                    pen_toggle.active = false;
+                    highlighter_toggle.active = false;
+                    syncing_tools = false;
+                }
+                update_overlay_cursor ();
+                bool vis = laser_toggle.active && pad_hovered;
+                laser_moved (pad_nx, pad_ny, vis);
+                preview_overlay.laser_visible = vis;
+                preview_overlay.queue_draw ();
             });
-            cur_header.append (cur_lbl);
-            cur_header.append (laser_toggle);
+            tools_box.append (laser_toggle);
+
+            pen_toggle = new Gtk.ToggleButton ();
+            pen_toggle.label = "Pen";
+            pen_toggle.tooltip_text = "Draw Freehand Ink";
+            pen_toggle.toggled.connect (() => {
+                if (syncing_tools) return;
+                if (pen_toggle.active) {
+                    syncing_tools = true;
+                    laser_toggle.active = false;
+                    highlighter_toggle.active = false;
+                    syncing_tools = false;
+                    laser_moved (pad_nx, pad_ny, false);
+                    preview_overlay.laser_visible = false;
+                    preview_overlay.queue_draw ();
+                }
+                update_overlay_cursor ();
+            });
+            tools_box.append (pen_toggle);
+
+            highlighter_toggle = new Gtk.ToggleButton ();
+            highlighter_toggle.label = "Highlight";
+            highlighter_toggle.tooltip_text = "Highlight on Slide";
+            highlighter_toggle.toggled.connect (() => {
+                if (syncing_tools) return;
+                if (highlighter_toggle.active) {
+                    syncing_tools = true;
+                    laser_toggle.active = false;
+                    pen_toggle.active = false;
+                    syncing_tools = false;
+                    laser_moved (pad_nx, pad_ny, false);
+                    preview_overlay.laser_visible = false;
+                    preview_overlay.queue_draw ();
+                }
+                update_overlay_cursor ();
+            });
+            tools_box.append (highlighter_toggle);
+            cur_header.append (tools_box);
+
+            ink_color_btn = new Gtk.MenuButton ();
+            ink_color_btn.label = "Color";
+            ink_color_btn.tooltip_text = "Select Ink Color";
+            ink_color_btn.popover = build_ink_color_popover ();
+            cur_header.append (ink_color_btn);
+
+            var undo_ink_btn = new Gtk.Button.from_icon_name ("edit-undo-symbolic");
+            undo_ink_btn.tooltip_text = "Undo Ink Stroke";
+            undo_ink_btn.clicked.connect (() => ink_undo_requested ());
+
+            var clear_ink_btn = new Gtk.Button.from_icon_name ("edit-clear-all-symbolic");
+            clear_ink_btn.tooltip_text = "Clear Ink on Slide";
+            clear_ink_btn.clicked.connect (() => ink_clear_requested ());
+
+            var ink_actions = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
+            ink_actions.add_css_class ("linked");
+            ink_actions.append (undo_ink_btn);
+            ink_actions.append (clear_ink_btn);
+            cur_header.append (ink_actions);
+
             current_col.append (cur_header);
 
             var cur_frame = new Gtk.Frame (null);
@@ -222,18 +421,8 @@ namespace Belfalas.Widgets {
             current_picture.can_shrink = true;
             cur_overlay.child = current_picture;
 
-            laser_preview_overlay = new Gtk.DrawingArea ();
-            laser_preview_overlay.hexpand = true;
-            laser_preview_overlay.vexpand = true;
-            laser_preview_overlay.can_target = false;
-            laser_preview_overlay.set_draw_func ((area, cr, w, h) => {
-                if (laser_toggle.active && pad_hovered) {
-                    cr.set_source_rgba (0.95, 0.15, 0.15, 0.9);
-                    cr.arc (pad_nx * w, pad_ny * h, 6.0, 0, 2.0 * Math.PI);
-                    cr.fill ();
-                }
-            });
-            cur_overlay.add_overlay (laser_preview_overlay);
+            preview_overlay = new PresenterOverlayWidget ();
+            cur_overlay.add_overlay (preview_overlay);
 
             var pad_motion = new Gtk.EventControllerMotion ();
             pad_motion.enter.connect ((x, y) => {
@@ -247,9 +436,49 @@ namespace Belfalas.Widgets {
             pad_motion.leave.connect (() => {
                 pad_hovered = false;
                 laser_moved (pad_nx, pad_ny, false);
-                laser_preview_overlay.queue_draw ();
+                preview_overlay.laser_visible = false;
+                preview_overlay.queue_draw ();
             });
             cur_overlay.add_controller (pad_motion);
+
+            var ink_drag = new Gtk.GestureDrag ();
+            ink_drag.set_button (Gdk.BUTTON_PRIMARY);
+            ink_drag.drag_begin.connect ((x, y) => {
+                if (!pen_toggle.active && !highlighter_toggle.active) return;
+                ink_drag.set_state (Gtk.EventSequenceState.CLAIMED);
+                double nx, ny;
+                if (!normalize_pad_point (x, y, out nx, out ny)) return;
+
+                bool is_hl = highlighter_toggle.active;
+                active_ink_stroke = new InkStroke (ink_color_hex, is_hl ? 16.0 : 4.0, is_hl);
+                active_ink_stroke.points.add (new InkPoint (nx, ny));
+                last_ink_nx = nx;
+                last_ink_ny = ny;
+                ink_stroke_started (active_ink_stroke);
+            });
+            ink_drag.drag_update.connect ((ox, oy) => {
+                if (active_ink_stroke == null) return;
+                double sx, sy;
+                ink_drag.get_start_point (out sx, out sy);
+                double nx, ny;
+                if (!normalize_pad_point (sx + ox, sy + oy, out nx, out ny)) return;
+
+                double dx = nx - last_ink_nx;
+                double dy = ny - last_ink_ny;
+                if (dx * dx + dy * dy >= 0.000004) {
+                    active_ink_stroke.points.add (new InkPoint (nx, ny));
+                    last_ink_nx = nx;
+                    last_ink_ny = ny;
+                    ink_stroke_updated (active_ink_stroke);
+                }
+            });
+            ink_drag.drag_end.connect ((ox, oy) => {
+                if (active_ink_stroke == null) return;
+                var finished = active_ink_stroke;
+                active_ink_stroke = null;
+                ink_stroke_finished (finished);
+            });
+            cur_overlay.add_controller (ink_drag);
 
             cur_frame.child = cur_overlay;
             current_col.append (cur_frame);
@@ -363,6 +592,39 @@ namespace Belfalas.Widgets {
             });
         }
 
+        private Gtk.Popover build_ink_color_popover () {
+            var pop = new Gtk.Popover ();
+            var box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
+            box.margin_top = 8;
+            box.margin_bottom = 8;
+            box.margin_start = 8;
+            box.margin_end = 8;
+
+            string[] colors = { "#E01B24", "#F6D32D", "#3584E4", "#2EC27E", "#FFFFFF" };
+            string[] names = { "Red", "Yellow", "Blue", "Green", "White" };
+
+            for (int i = 0; i < colors.length; i++) {
+                string hex = colors[i];
+                var btn = new Gtk.Button.with_label (names[i]);
+                btn.clicked.connect (() => {
+                    ink_color_hex = hex;
+                    ink_color_btn.label = names[i];
+                    pop.popdown ();
+                });
+                box.append (btn);
+            }
+            pop.child = box;
+            return pop;
+        }
+
+        private void update_overlay_cursor () {
+            if (pen_toggle.active || highlighter_toggle.active) {
+                cur_overlay.set_cursor_from_name ("crosshair");
+            } else {
+                cur_overlay.set_cursor_from_name (null);
+            }
+        }
+
         private void stop_timer () {
             if (timer_source != 0) {
                 GLib.Source.remove (timer_source);
@@ -388,16 +650,62 @@ namespace Belfalas.Widgets {
             }
         }
 
-        private void update_pad_coords (double x, double y) {
+        public void set_slide_aspect (double aspect) {
+            slide_aspect = (aspect > 0.01) ? aspect : (16.0 / 9.0);
+            preview_overlay.slide_aspect = slide_aspect;
+            preview_overlay.queue_draw ();
+        }
+
+        public void set_ink_strokes (Gee.ArrayList<InkStroke> strokes, InkStroke? live_stroke = null) {
+            preview_overlay.set_ink_strokes (strokes, live_stroke);
+        }
+
+        private double resolve_current_aspect () {
+            if (current_picture.paintable != null) {
+                int iw = current_picture.paintable.get_intrinsic_width ();
+                int ih = current_picture.paintable.get_intrinsic_height ();
+                if (iw > 0 && ih > 0) {
+                    return (double) iw / (double) ih;
+                }
+            }
+            return (slide_aspect > 0.01) ? slide_aspect : (16.0 / 9.0);
+        }
+
+        private bool normalize_pad_point (double x, double y, out double nx, out double ny) {
+            nx = 0.5;
+            ny = 0.5;
             int w = cur_overlay.get_width ();
             int h = cur_overlay.get_height ();
-            if (w <= 0 || h <= 0) return;
-            pad_nx = (x / (double) w).clamp (0.0, 1.0);
-            pad_ny = (y / (double) h).clamp (0.0, 1.0);
+            if (w <= 0 || h <= 0) return false;
+
+            double asp = resolve_current_aspect ();
+            preview_overlay.slide_aspect = asp;
+            double scale = Math.fmin ((double) w / asp, (double) h);
+            double fit_w = asp * scale;
+            double fit_h = scale;
+            if (fit_w <= 0.5 || fit_h <= 0.5) return false;
+
+            double fit_x = ((double) w - fit_w) * 0.5;
+            double fit_y = ((double) h - fit_h) * 0.5;
+
+            nx = ((x - fit_x) / fit_w).clamp (0.0, 1.0);
+            ny = ((y - fit_y) / fit_h).clamp (0.0, 1.0);
+            return true;
+        }
+
+        private void update_pad_coords (double x, double y) {
+            double nx, ny;
+            if (!normalize_pad_point (x, y, out nx, out ny)) return;
+            pad_nx = nx;
+            pad_ny = ny;
+            preview_overlay.laser_nx = pad_nx;
+            preview_overlay.laser_ny = pad_ny;
+            bool vis = laser_toggle.active && pad_hovered;
+            preview_overlay.laser_visible = vis;
             if (laser_toggle.active) {
                 laser_moved (pad_nx, pad_ny, true);
             }
-            laser_preview_overlay.queue_draw ();
+            preview_overlay.queue_draw ();
         }
 
         private void apply_notes_font () {
@@ -499,6 +807,13 @@ namespace Belfalas.Widgets {
         public void set_previews (Gdk.Paintable? current_paintable, Gdk.Paintable? next_paintable) {
             current_picture.paintable = current_paintable;
             next_picture.paintable = next_paintable;
+            if (current_paintable != null) {
+                int iw = current_paintable.get_intrinsic_width ();
+                int ih = current_paintable.get_intrinsic_height ();
+                if (iw > 0 && ih > 0) {
+                    set_slide_aspect ((double) iw / (double) ih);
+                }
+            }
         }
 
         public void set_slide_info (int current_index, int total_slides, string notes_text) {

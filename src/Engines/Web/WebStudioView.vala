@@ -17,6 +17,9 @@ namespace Belfalas.Engines.Web {
         private GtkSource.Buffer css_buffer;
         private GtkSource.View md_view;
         private GtkSource.View css_view;
+        private GtkSource.SearchSettings md_search_settings;
+        private GtkSource.SearchContext md_search_ctx;
+        private GtkSource.SearchContext css_search_ctx;
 
         private WebPreviewView preview_view;
         private SourceBufferUndoContext undo_context;
@@ -92,6 +95,13 @@ namespace Belfalas.Engines.Web {
 
             md_view = create_source_view (md_buffer);
             css_view = create_source_view (css_buffer);
+
+            md_search_settings = new GtkSource.SearchSettings ();
+            md_search_settings.wrap_around = true;
+            md_search_ctx = new GtkSource.SearchContext (md_buffer, md_search_settings);
+            md_search_ctx.highlight = true;
+            css_search_ctx = new GtkSource.SearchContext (css_buffer, md_search_settings);
+            css_search_ctx.highlight = true;
 
             editor_stack.add_named (wrap_scroller (md_view), "md");
             editor_stack.add_named (wrap_scroller (css_view), "css");
@@ -310,6 +320,79 @@ namespace Belfalas.Engines.Web {
 
         public void update_theme_live (ThemePreset theme, Gee.HashMap<string, string>? overrides = null) {
             preview_view.update_theme_live (theme, overrides);
+        }
+
+        private bool is_css_active () {
+            return css_tab_btn != null && css_tab_btn.active;
+        }
+
+        public void insert_text_at_cursor (string text) {
+            var buf = is_css_active () ? css_buffer : md_buffer;
+            buf.begin_user_action ();
+            buf.insert_at_cursor (text, -1);
+            buf.end_user_action ();
+        }
+
+        public int find_text (string query, bool forward = true) {
+            md_search_settings.search_text = (query != "") ? query : null;
+            if (query == "") return 0;
+            bool use_css = is_css_active ();
+            var buf = use_css ? css_buffer : md_buffer;
+            var view = use_css ? css_view : md_view;
+            var ctx = use_css ? css_search_ctx : md_search_ctx;
+
+            Gtk.TextIter start, end, cursor, mstart, mend;
+            bool wrapped;
+            buf.get_iter_at_mark (out cursor, buf.get_insert ());
+            if (!forward) {
+                if (buf.get_selection_bounds (out start, out end)) cursor = start;
+                if (ctx.backward (cursor, out mstart, out mend, out wrapped)) {
+                    buf.select_range (mstart, mend);
+                    view.scroll_to_iter (mstart, 0.2, false, 0.0, 0.5);
+                }
+            } else {
+                if (buf.get_selection_bounds (out start, out end)) cursor = end;
+                if (ctx.forward (cursor, out mstart, out mend, out wrapped)) {
+                    buf.select_range (mstart, mend);
+                    view.scroll_to_iter (mstart, 0.2, false, 0.0, 0.5);
+                }
+            }
+            return ctx.get_occurrences_count ();
+        }
+
+        public bool replace_current (string query, string replacement) {
+            md_search_settings.search_text = (query != "") ? query : null;
+            if (query == "") return false;
+            bool use_css = is_css_active ();
+            var buf = use_css ? css_buffer : md_buffer;
+            var ctx = use_css ? css_search_ctx : md_search_ctx;
+            Gtk.TextIter start, end;
+            if (!buf.get_selection_bounds (out start, out end)) {
+                find_text (query, true);
+                if (!buf.get_selection_bounds (out start, out end)) return false;
+            }
+            try {
+                bool replaced = ctx.replace (start, end, replacement, -1);
+                if (replaced) find_text (query, true);
+                return replaced;
+            } catch (GLib.Error e) {
+                return false;
+            }
+        }
+
+        public int replace_all (string query, string replacement) {
+            md_search_settings.search_text = (query != "") ? query : null;
+            if (query == "") return 0;
+            var ctx = is_css_active () ? css_search_ctx : md_search_ctx;
+            try {
+                return (int) ctx.replace_all (replacement, -1);
+            } catch (GLib.Error e) {
+                return 0;
+            }
+        }
+
+        public void clear_search () {
+            if (md_search_settings != null) md_search_settings.search_text = null;
         }
 
         private void on_buffer_changed () {

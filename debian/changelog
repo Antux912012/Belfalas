@@ -1,3 +1,19 @@
+belfalas (1.2.0) unstable; urgency=medium
+
+  * Slide Masters, Custom Layouts, and BibTeX/DOI citation manager.
+  * Native Gtk.Snapshot / GSK render pipeline, SlideTextureCache, and 60/120Hz
+    Gdk.FrameClock transitions (Magic Move & 3D Cube Rotate).
+  * Multi-select/marquee, grid & distribution/size guides, rotation, lock,
+    grouping, z-order, fading laser trail, and live GSK ink annotations.
+  * Offline math/Mermaid rendering, Canvas tables/charts/equations, Beamer
+    BibTeX/Biber & handout compilation, MarkupParser PPTX/ODP interop, and
+    multi-up PDF handouts, PNG/SVG deck, and Canvas HTML5 exports.
+  * Imladris-harmonized Command Palette (Ctrl+K), docked Elrond AI chat panel
+    (Ctrl+Shift+E), Math/Chem & Mermaid studios, Slide Sorter, Find & Replace,
+    and updated stacked-slides lighthouse app icon.
+
+ -- Antonio De Gaetano <antux912012@users.noreply.github.com>  Sat, 05 Dec 2026 22:15:00 +0200
+
 belfalas (1.0.0) unstable; urgency=medium
 
   * Initial release.

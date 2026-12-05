@@ -10,8 +10,8 @@ namespace Belfalas.Engines.Canvas {
             base (item);
         }
 
-        protected override void draw_content (Cairo.Context cr, int width, int height) {
-            CanvasRenderer.draw_shape_item (cr, item, 0.0, 0.0, (double) width, (double) height, scale);
+        protected override void snapshot_content (Gtk.Snapshot snapshot, int width, int height) {
+            GskSlidePainter.draw_shape (snapshot, item, 0.0, 0.0, (double) width, (double) height, scale);
         }
     }
 }

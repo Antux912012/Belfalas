@@ -9,23 +9,50 @@ namespace Belfalas.Widgets {
         public signal void stage_appearance_changed ();
         public signal void editor_settings_changed ();
 
-        private struct AccentSwatch {
-            public string id;
-            public string label;
+        private Adw.ActionRow? active_renderer_row = null;
+        private Adw.ActionRow? accent_row = null;
+        private string? explicit_gsk_backend = null;
+        private ulong appearance_changed_hid = 0;
+
+        public PreferencesDialog (string? active_gsk_backend = null) {
+            Object (title: "Preferences");
+            if (active_gsk_backend != null && active_gsk_backend.strip ().length > 0) {
+                set_active_gsk_backend (active_gsk_backend);
+            }
         }
 
-        private const AccentSwatch[] ACCENT_SWATCHES = {
-            { "blue", "Blue" },
-            { "teal", "Teal" },
-            { "green", "Green" },
-            { "amber", "Amber" },
-            { "coral", "Coral" },
-            { "violet", "Violet" },
-            { "slate", "Slate" }
-        };
+        public void set_active_gsk_backend (string backend_name) {
+            explicit_gsk_backend = normalize_gsk_backend_name (backend_name);
+            if (active_renderer_row != null) {
+                active_renderer_row.subtitle = explicit_gsk_backend;
+            }
+        }
 
-        public PreferencesDialog () {
-            Object (title: "Preferences");
+        private static string normalize_gsk_backend_name (string raw) {
+            string lower = raw.strip ().down ();
+            if (lower.contains ("vulkan")) return "Vulkan";
+            if (lower.contains ("ngl")) return "NGL";
+            if (lower.contains ("cairo")) return "Cairo";
+            if (lower.contains ("gl")) return "GL";
+            return raw.strip ().length > 0 ? raw.strip () : "Auto";
+        }
+
+        private string detect_active_gsk_backend () {
+            if (explicit_gsk_backend != null && explicit_gsk_backend.length > 0) {
+                return explicit_gsk_backend;
+            }
+            var native = this.get_native ();
+            if (native != null) {
+                var renderer = native.get_renderer ();
+                if (renderer != null) {
+                    return normalize_gsk_backend_name (renderer.get_type ().name ());
+                }
+            }
+            string? env_renderer = GLib.Environment.get_variable ("GSK_RENDERER");
+            if (env_renderer != null && env_renderer.strip ().length > 0) {
+                return normalize_gsk_backend_name (env_renderer);
+            }
+            return "Auto";
         }
 
         construct {
@@ -38,108 +65,35 @@ namespace Belfalas.Widgets {
 
             var theme_group = new Adw.PreferencesGroup ();
             theme_group.title = "Theme";
+            theme_group.description = "Choose the interface color scheme and GNOME accent color";
 
-            var scheme_row = new Adw.ComboRow ();
-            scheme_row.title = "Color Scheme";
-            scheme_row.subtitle = "Choose the interface appearance";
-            scheme_row.model = new Gtk.StringList ({
-                "Follow System",
-                "Light",
-                "Eye-Friendly Sepia",
-                "Dark"
+            var theme_row = new Adw.ActionRow ();
+            theme_row.title = "Color Scheme";
+            theme_row.subtitle = "Follow System, Light, Eye Friendly, or Dark";
+            var theme_selector = new ThemeSelectorWidget ();
+            theme_selector.theme_selected.connect ((theme_id) => {
+                stage_appearance_changed ();
             });
+            theme_row.add_suffix (theme_selector);
+            theme_group.add (theme_row);
 
-            string active_theme = settings.app_theme;
-            if (active_theme == "system" && settings.color_scheme != "system") {
-                active_theme = settings.color_scheme;
-            }
-            switch (active_theme) {
-                case "light":
-                    scheme_row.selected = 1;
-                    break;
-                case "sepia":
-                    scheme_row.selected = 2;
-                    break;
-                case "dark":
-                    scheme_row.selected = 3;
-                    break;
-                default:
-                    scheme_row.selected = 0;
-                    break;
-            }
+            accent_row = new Adw.ActionRow ();
+            accent_row.title = "Accent Color";
+            accent_row.subtitle = AccentColorSelectorWidget.get_display_name (settings.accent_color);
 
-            scheme_row.notify["selected"].connect (() => {
-                var style_mgr = Adw.StyleManager.get_default ();
-                switch (scheme_row.selected) {
-                    case 1:
-                        settings.app_theme = "light";
-                        settings.color_scheme = "light";
-                        style_mgr.color_scheme = Adw.ColorScheme.FORCE_LIGHT;
-                        break;
-                    case 2:
-                        settings.app_theme = "sepia";
-                        settings.color_scheme = "light";
-                        style_mgr.color_scheme = Adw.ColorScheme.FORCE_LIGHT;
-                        break;
-                    case 3:
-                        settings.app_theme = "dark";
-                        settings.color_scheme = "dark";
-                        style_mgr.color_scheme = Adw.ColorScheme.FORCE_DARK;
-                        break;
-                    default:
-                        settings.app_theme = "system";
-                        settings.color_scheme = "system";
-                        style_mgr.color_scheme = Adw.ColorScheme.DEFAULT;
-                        break;
+            var accent_selector = new AccentColorSelectorWidget ();
+            accent_selector.accent_selected.connect ((accent_id, display_name) => {
+                if (accent_row != null) {
+                    accent_row.subtitle = display_name;
                 }
                 stage_appearance_changed ();
             });
-            theme_group.add (scheme_row);
-
-            var accent_row = new Adw.ActionRow ();
-            accent_row.title = "Accent Color";
-            accent_row.subtitle = "Highlight color for active controls and selections";
-
-            var dot_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
-            dot_box.valign = Gtk.Align.CENTER;
-
-            string current_accent = settings.accent_color;
-            Gtk.ToggleButton? leader = null;
-            bool matched_accent = false;
-
-            foreach (var swatch in ACCENT_SWATCHES) {
-                var dot = new Gtk.ToggleButton ();
-                dot.add_css_class ("belfalas-accent-dot");
-                dot.add_css_class ("accent-" + swatch.id);
-                dot.tooltip_text = swatch.label;
-                dot.valign = Gtk.Align.CENTER;
-                dot.halign = Gtk.Align.CENTER;
-
-                if (leader == null) {
-                    leader = dot;
-                } else {
-                    dot.set_group (leader);
+            appearance_changed_hid = settings.appearance_changed.connect (() => {
+                if (accent_row != null) {
+                    accent_row.subtitle = AccentColorSelectorWidget.get_display_name (settings.accent_color);
                 }
-
-                if (current_accent == swatch.id) {
-                    dot.active = true;
-                    matched_accent = true;
-                }
-
-                string swatch_id = swatch.id;
-                dot.toggled.connect (() => {
-                    if (dot.active && settings.accent_color != swatch_id) {
-                        settings.accent_color = swatch_id;
-                        stage_appearance_changed ();
-                    }
-                });
-                dot_box.append (dot);
-            }
-            if (!matched_accent && leader != null) {
-                leader.active = true;
-            }
-
-            accent_row.add_suffix (dot_box);
+            });
+            accent_row.add_suffix (accent_selector);
             theme_group.add (accent_row);
 
             var dark_stage_row = new Adw.SwitchRow ();
@@ -157,6 +111,17 @@ namespace Belfalas.Widgets {
             var hardware_group = new Adw.PreferencesGroup ();
             hardware_group.title = "Hardware & Rendering";
             hardware_group.description = "Configure GPU acceleration, graphics backend, and UI animation physics.";
+
+            active_renderer_row = new Adw.ActionRow ();
+            active_renderer_row.title = "Active GSK Renderer";
+            active_renderer_row.subtitle = detect_active_gsk_backend ();
+            hardware_group.add (active_renderer_row);
+
+            this.realize.connect (() => {
+                if (active_renderer_row != null && explicit_gsk_backend == null) {
+                    active_renderer_row.subtitle = detect_active_gsk_backend ();
+                }
+            });
 
             var hw_row = new Adw.SwitchRow ();
             hw_row.title = "Hardware Acceleration";
@@ -245,6 +210,82 @@ namespace Belfalas.Widgets {
             editor_group.add (beamer_auto_row);
 
             studio_page.add (editor_group);
+
+            var grid_group = new Adw.PreferencesGroup ();
+            grid_group.title = "Authoring & Grid";
+            grid_group.description = "Configure canvas alignment guides and coordinate snapping";
+
+            var grid_enabled_row = new Adw.SwitchRow ();
+            grid_enabled_row.title = "Show Alignment Grid";
+            grid_enabled_row.subtitle = "Display subtle alignment dots over the slide canvas";
+            grid_enabled_row.active = settings.grid_enabled;
+            grid_enabled_row.notify["active"].connect (() => {
+                settings.grid_enabled = grid_enabled_row.active;
+                stage_appearance_changed ();
+            });
+            grid_group.add (grid_enabled_row);
+
+            var snap_row = new Adw.SwitchRow ();
+            snap_row.title = "Snap to Grid";
+            snap_row.subtitle = "Snap canvas items to grid points during move and resize";
+            snap_row.active = settings.snap_to_grid;
+            snap_row.notify["active"].connect (() => {
+                settings.snap_to_grid = snap_row.active;
+                stage_appearance_changed ();
+            });
+            grid_group.add (snap_row);
+
+            var grid_size_row = new Adw.SpinRow.with_range (8.0, 128.0, 4.0);
+            grid_size_row.title = "Grid Spacing (px)";
+            grid_size_row.subtitle = "Distance between alignment dots in slide coordinates";
+            grid_size_row.value = settings.grid_size;
+            grid_size_row.notify["value"].connect (() => {
+                settings.grid_size = (int) grid_size_row.value;
+                stage_appearance_changed ();
+            });
+            grid_group.add (grid_size_row);
+
+            studio_page.add (grid_group);
+
+            var export_group = new Adw.PreferencesGroup ();
+            export_group.title = "Export & Interop";
+            export_group.description = "Default quality and pagination settings for PDF handouts and raster image exports";
+
+            var png_dpi_row = new Adw.SpinRow.with_range (72.0, 600.0, 25.0);
+            png_dpi_row.title = "PNG Export Resolution (DPI)";
+            png_dpi_row.subtitle = "Higher DPI produces sharper slide images for print and high-resolution displays";
+            png_dpi_row.value = settings.export_png_dpi;
+            png_dpi_row.notify["value"].connect (() => {
+                settings.export_png_dpi = (int) png_dpi_row.value;
+            });
+            export_group.add (png_dpi_row);
+
+            var handout_row = new Adw.ComboRow ();
+            handout_row.title = "Handout Slides per Page";
+            handout_row.subtitle = "Number of slides arranged on each printed PDF handout page";
+            handout_row.model = new Gtk.StringList ({
+                "2 slides per page",
+                "4 slides per page",
+                "6 slides per page"
+            });
+            int cur_handout = settings.handout_slides_per_page;
+            handout_row.selected = (cur_handout == 2) ? 0u : ((cur_handout == 6) ? 2u : 1u);
+            handout_row.notify["selected"].connect (() => {
+                switch (handout_row.selected) {
+                    case 0:
+                        settings.handout_slides_per_page = 2;
+                        break;
+                    case 2:
+                        settings.handout_slides_per_page = 6;
+                        break;
+                    default:
+                        settings.handout_slides_per_page = 4;
+                        break;
+                }
+            });
+            export_group.add (handout_row);
+
+            studio_page.add (export_group);
 
             var presenter_group = new Adw.PreferencesGroup ();
             presenter_group.title = "Presenter Cockpit";
@@ -561,6 +602,14 @@ namespace Belfalas.Widgets {
             local_group.add (managed_expander);
             ai_page.add (local_group);
             add (ai_page);
+        }
+
+        public override void dispose () {
+            if (appearance_changed_hid != 0) {
+                Belfalas.Services.Settings.get_default ().disconnect (appearance_changed_hid);
+                appearance_changed_hid = 0;
+            }
+            base.dispose ();
         }
     }
 }

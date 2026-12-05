@@ -5,8 +5,11 @@ namespace Belfalas.Engines.Canvas {
 
     public class GrabberHandle : Gtk.Widget {
         public const int HANDLE_SIZE = 10;
+        public const int ROTATE_HANDLE_ID = 9;
 
         public int handle_id { get; construct; }
+        public double drag_start_local_x { get; private set; default = 0.0; }
+        public double drag_start_local_y { get; private set; default = 0.0; }
 
         private Gtk.GestureDrag drag_gesture;
 
@@ -15,17 +18,20 @@ namespace Belfalas.Engines.Canvas {
         public signal void drag_finished (int handle_id, double dx, double dy, bool shift_pressed);
 
         public GrabberHandle (int handle_id) {
-            Object (handle_id: handle_id.clamp (1, 8));
+            Object (handle_id: handle_id.clamp (1, ROTATE_HANDLE_ID));
         }
 
         construct {
-            set_size_request (HANDLE_SIZE, HANDLE_SIZE);
+            int size = (handle_id == ROTATE_HANDLE_ID) ? (HANDLE_SIZE + 2) : HANDLE_SIZE;
+            set_size_request (size, size);
             set_cursor_from_name (cursor_for_handle (handle_id));
 
             drag_gesture = new Gtk.GestureDrag ();
             drag_gesture.set_button (Gdk.BUTTON_PRIMARY);
             drag_gesture.drag_begin.connect ((x, y) => {
                 drag_gesture.set_state (Gtk.EventSequenceState.CLAIMED);
+                drag_start_local_x = x;
+                drag_start_local_y = y;
                 drag_started (handle_id);
             });
             drag_gesture.drag_update.connect ((offset_x, offset_y) => {
@@ -49,6 +55,7 @@ namespace Belfalas.Engines.Canvas {
                 case 6: return "s-resize";
                 case 7: return "sw-resize";
                 case 8: return "w-resize";
+                case ROTATE_HANDLE_ID: return "grab";
                 default: return "default";
             }
         }
@@ -62,17 +69,42 @@ namespace Belfalas.Engines.Canvas {
                 origin = Graphene.Point () { x = 0.0f, y = 0.0f },
                 size = Graphene.Size () { width = (float) w, height = (float) h }
             };
-            var cr = snapshot.append_cairo (rect);
-            double cx = w / 2.0;
-            double cy = h / 2.0;
-            double r = Math.fmin (w, h) / 2.0 - 1.0;
 
-            cr.arc (cx, cy, r, 0.0, 2.0 * Math.PI);
-            cr.set_source_rgba (1.0, 1.0, 1.0, 1.0);
-            cr.fill_preserve ();
-            cr.set_source_rgba (0.208, 0.518, 0.894, 1.0); // #3584E4
-            cr.set_line_width (1.5);
-            cr.stroke ();
+            var white = Gdk.RGBA () { red = 1.0f, green = 1.0f, blue = 1.0f, alpha = 1.0f };
+            var accent = Gdk.RGBA () { red = 0.208f, green = 0.518f, blue = 0.894f, alpha = 1.0f };
+
+            if (handle_id == ROTATE_HANDLE_ID) {
+                float radius = (float) Math.fmin (w, h) / 2.0f;
+                var rrect = Gsk.RoundedRect ().init_from_rect (rect, radius);
+                snapshot.push_rounded_clip (rrect);
+                snapshot.append_color (white, rect);
+                snapshot.pop ();
+                snapshot.append_border (
+                    rrect,
+                    { 1.5f, 1.5f, 1.5f, 1.5f },
+                    { accent, accent, accent, accent }
+                );
+
+                float dot_r = 2.0f;
+                var dot_rect = Graphene.Rect () {
+                    origin = Graphene.Point () { x = (float) w * 0.5f - dot_r, y = (float) h * 0.5f - dot_r },
+                    size = Graphene.Size () { width = dot_r * 2.0f, height = dot_r * 2.0f }
+                };
+                var dot_rrect = Gsk.RoundedRect ().init_from_rect (dot_rect, dot_r);
+                snapshot.push_rounded_clip (dot_rrect);
+                snapshot.append_color (accent, dot_rect);
+                snapshot.pop ();
+            } else {
+                var rrect = Gsk.RoundedRect ().init_from_rect (rect, 2.0f);
+                snapshot.push_rounded_clip (rrect);
+                snapshot.append_color (white, rect);
+                snapshot.pop ();
+                snapshot.append_border (
+                    rrect,
+                    { 1.5f, 1.5f, 1.5f, 1.5f },
+                    { accent, accent, accent, accent }
+                );
+            }
         }
     }
 }

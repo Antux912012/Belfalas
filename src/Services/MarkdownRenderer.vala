@@ -30,6 +30,7 @@ namespace Belfalas.Services {
         private static GLib.Regex? on_attr_regex = null;
         private static GLib.Regex? dangerous_uri_regex = null;
         private static GLib.Regex? asset_src_regex = null;
+        private static GLib.Regex? css_url_regex = null;
         private static GLib.Regex? safe_filename_regex = null;
 
         private static void ensure_init () {
@@ -50,6 +51,7 @@ namespace Belfalas.Services {
                     on_attr_regex = new GLib.Regex ("\\s+on[a-zA-Z]+\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+)", GLib.RegexCompileFlags.CASELESS);
                     dangerous_uri_regex = new GLib.Regex ("((?:href|src|action|formaction|xlink:href)\\s*=\\s*)(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", GLib.RegexCompileFlags.CASELESS);
                     asset_src_regex = new GLib.Regex ("((?:src|href)\\s*=\\s*[\"'])(assets/[a-zA-Z0-9._-]+\\.[a-zA-Z0-9]{1,8})([\"'])", GLib.RegexCompileFlags.CASELESS);
+                    css_url_regex = new GLib.Regex ("(url\\(\\s*[\"']?)(assets/[a-zA-Z0-9._-]+\\.[a-zA-Z0-9]{1,8})([\"']?\\s*\\))", GLib.RegexCompileFlags.CASELESS);
                     safe_filename_regex = new GLib.Regex ("^[a-zA-Z0-9_-][a-zA-Z0-9._-]*\\.[a-zA-Z0-9]{1,8}$");
                 } catch (GLib.RegexError e) {
                     warning ("Regex init error: %s", e.message);
@@ -524,24 +526,29 @@ namespace Belfalas.Services {
         }
 
         private static string render_latex_math (string tex, bool is_display) {
-            string inner = render_latex_inner (tex.strip ());
+            string clean = tex.strip ();
+            string inner = render_latex_inner (clean);
+            string esc_tex = GLib.Markup.escape_text (clean);
             if (is_display) {
-                return "<div class=\"math-display\">%s</div>".printf (inner);
+                return "<div class=\"math-display belfalas-math-display\" data-tex=\"%s\">%s</div>".printf (esc_tex, inner);
             }
-            return "<span class=\"math-inline\">%s</span>".printf (inner);
+            return "<span class=\"math-inline belfalas-math-inline\" data-tex=\"%s\">%s</span>".printf (esc_tex, inner);
         }
 
         private static string preprocess_math_outside_fences (
             string markdown,
-            Gee.ArrayList<string> math_tokens
+            Gee.ArrayList<string> math_tokens,
+            Gee.ArrayList<string>? mermaid_tokens = null
         ) {
             var out_sb = new StringBuilder ();
             string[] lines = markdown.split ("\n");
             bool in_fence = false;
+            bool in_mermaid = false;
             char fence_char = '\0';
             int fence_len = 0;
 
             var non_fence_buf = new StringBuilder ();
+            var mermaid_buf = new StringBuilder ();
 
             for (int li = 0; li < lines.length; li++) {
                 string raw_line = lines[li];
@@ -558,21 +565,52 @@ namespace Belfalas.Services {
                         in_fence = true;
                         fence_char = fc;
                         fence_len = fl;
-                        out_sb.append (raw_line);
-                        if (li < lines.length - 1) out_sb.append_c ('\n');
+                        string info = trimmed.substring (fl).strip ().down ();
+                        if (mermaid_tokens != null && (info == "mermaid" || info.has_prefix ("mermaid "))) {
+                            in_mermaid = true;
+                            mermaid_buf.truncate (0);
+                        } else {
+                            in_mermaid = false;
+                            out_sb.append (raw_line);
+                            if (li < lines.length - 1) out_sb.append_c ('\n');
+                        }
                         continue;
                     }
                     non_fence_buf.append (raw_line);
                     if (li < lines.length - 1) non_fence_buf.append_c ('\n');
                 } else {
-                    out_sb.append (raw_line);
-                    if (li < lines.length - 1) out_sb.append_c ('\n');
                     if (is_fence_close (trimmed, fence_char, fence_len)) {
+                        if (in_mermaid && mermaid_tokens != null) {
+                            int midx = mermaid_tokens.size;
+                            mermaid_tokens.add ("<pre class=\"mermaid\">%s</pre>".printf (
+                                GLib.Markup.escape_text (mermaid_buf.str.chomp ())
+                            ));
+                            out_sb.append_printf ("BELFALASMERMAID%dTOKEN", midx);
+                            if (li < lines.length - 1) out_sb.append_c ('\n');
+                            mermaid_buf.truncate (0);
+                            in_mermaid = false;
+                        } else {
+                            out_sb.append (raw_line);
+                            if (li < lines.length - 1) out_sb.append_c ('\n');
+                        }
                         in_fence = false;
                         fence_char = '\0';
                         fence_len = 0;
+                    } else if (in_mermaid) {
+                        mermaid_buf.append (raw_line).append_c ('\n');
+                    } else {
+                        out_sb.append (raw_line);
+                        if (li < lines.length - 1) out_sb.append_c ('\n');
                     }
                 }
+            }
+
+            if (in_mermaid && mermaid_tokens != null && mermaid_buf.len > 0) {
+                int midx = mermaid_tokens.size;
+                mermaid_tokens.add ("<pre class=\"mermaid\">%s</pre>".printf (
+                    GLib.Markup.escape_text (mermaid_buf.str.chomp ())
+                ));
+                out_sb.append_printf ("BELFALASMERMAID%dTOKEN", midx);
             }
 
             if (non_fence_buf.len > 0) {
@@ -683,7 +721,8 @@ namespace Belfalas.Services {
         public static string render_markdown_fragment (string markdown, bool allow_raw_html = false) {
             ensure_init ();
             var math_tokens = new Gee.ArrayList<string> ();
-            string prepped = preprocess_math_outside_fences (markdown, math_tokens);
+            var mermaid_tokens = new Gee.ArrayList<string> ();
+            string prepped = preprocess_math_outside_fences (markdown, math_tokens, mermaid_tokens);
 
             int opts = allow_raw_html ? CMarkGfm.OPT_UNSAFE : CMarkGfm.OPT_DEFAULT;
             var parser = new CMarkGfm.Parser (opts);
@@ -702,7 +741,16 @@ namespace Belfalas.Services {
             }
 
             for (int i = 0; i < math_tokens.size; i++) {
-                html = html.replace ("BELFALASMATH%dTOKEN".printf (i), math_tokens[i]);
+                string tok = "BELFALASMATH%dTOKEN".printf (i);
+                if (math_tokens[i].has_prefix ("<div ")) {
+                    html = html.replace ("<p>" + tok + "</p>", math_tokens[i]);
+                }
+                html = html.replace (tok, math_tokens[i]);
+            }
+            for (int i = 0; i < mermaid_tokens.size; i++) {
+                string tok = "BELFALASMERMAID%dTOKEN".printf (i);
+                html = html.replace ("<p>" + tok + "</p>", mermaid_tokens[i]);
+                html = html.replace (tok, mermaid_tokens[i]);
             }
             return html;
         }
@@ -984,15 +1032,15 @@ namespace Belfalas.Services {
             return new RenderedSlide (html_sb.str, notes_text, max_step);
         }
 
-        public static string rewrite_assets (
-            string html,
+        private static string rewrite_asset_matches (
+            GLib.Regex? rx,
+            string input,
             AssetStore? assets,
             bool standalone_data_uris
         ) {
-            ensure_init ();
-            if (asset_src_regex == null) return html;
+            if (rx == null) return input;
             try {
-                return asset_src_regex.replace_eval (html, -1, 0, 0, (mi, res) => {
+                return rx.replace_eval (input, -1, 0, 0, (mi, res) => {
                     string prefix = mi.fetch (1);
                     string rel_path = mi.fetch (2);
                     string suffix = mi.fetch (3);
@@ -1023,8 +1071,73 @@ namespace Belfalas.Services {
                     return false;
                 });
             } catch (GLib.RegexError e) {
-                return html;
+                return input;
             }
+        }
+
+        public static string rewrite_assets (
+            string html,
+            AssetStore? assets,
+            bool standalone_data_uris
+        ) {
+            ensure_init ();
+            string out_str = rewrite_asset_matches (asset_src_regex, html, assets, standalone_data_uris);
+            out_str = rewrite_asset_matches (css_url_regex, out_str, assets, standalone_data_uris);
+            return out_str;
+        }
+
+        public static GLib.Bytes? load_web_resource_bytes (string filename) {
+            if (!is_safe_asset_filename (filename)) return null;
+            string res_path = "%s/web/%s".printf (Belfalas.Config.RESOURCE_PATH, filename);
+            try {
+                return GLib.resources_lookup_data (res_path, GLib.ResourceLookupFlags.NONE);
+            } catch (GLib.Error e) {
+                // Fallback to disk data directories (useful in unit tests or uninstalled runs)
+            }
+
+            string? dev_dir = GLib.Environment.get_variable ("BELFALAS_DATADIR");
+            if (dev_dir != null && dev_dir.length > 0) {
+                string direct = Path.build_filename (dev_dir, "web", filename);
+                if (FileUtils.test (direct, FileTest.IS_REGULAR)) {
+                    try {
+                        uint8[] raw;
+                        FileUtils.get_data (direct, out raw);
+                        return new GLib.Bytes (raw);
+                    } catch (GLib.Error e) {}
+                }
+            }
+
+            foreach (string dir in GLib.Environment.get_system_data_dirs ()) {
+                string candidate = Path.build_filename (dir, "belfalas", "web", filename);
+                if (FileUtils.test (candidate, FileTest.IS_REGULAR)) {
+                    try {
+                        uint8[] raw;
+                        FileUtils.get_data (candidate, out raw);
+                        return new GLib.Bytes (raw);
+                    } catch (GLib.Error e) {}
+                }
+            }
+
+            string compiled = Path.build_filename (Belfalas.Config.DATADIR, "belfalas", "web", filename);
+            if (FileUtils.test (compiled, FileTest.IS_REGULAR)) {
+                try {
+                    uint8[] raw;
+                    FileUtils.get_data (compiled, out raw);
+                    return new GLib.Bytes (raw);
+                } catch (GLib.Error e) {}
+            }
+            return null;
+        }
+
+        public static string load_web_resource_text (string filename) {
+            var bytes = load_web_resource_bytes (filename);
+            if (bytes == null) return "";
+            unowned uint8[] raw = bytes.get_data ();
+            var sb = new StringBuilder.sized (raw.length);
+            foreach (uint8 b in raw) {
+                if (b != 0) sb.append_c ((char) b);
+            }
+            return sb.str;
         }
 
         public static string sanitize_css (string css) {
@@ -1040,7 +1153,7 @@ namespace Belfalas.Services {
             var deck = pres.web_deck ?? new WebDeckModel ();
             var theme = ThemePreset.get_by_id (deck.theme_id);
             string override_style = ThemeProjector.build_web_override_css (theme, deck.theme_overrides);
-            string safe_css = sanitize_css (deck.css_stylesheet);
+            string safe_css = rewrite_assets (sanitize_css (deck.css_stylesheet), pres.assets, standalone_data_uris);
             string escaped_title = GLib.Markup.escape_text (pres.title);
 
             var raw_slides = split_slides (deck.markdown_source);
@@ -1070,7 +1183,23 @@ namespace Belfalas.Services {
 
             string csp = standalone_data_uris
                 ? ""
-                : "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src belfalas-asset: data:; style-src 'unsafe-inline' belfalas-asset:; font-src belfalas-asset: data:; script-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none';\">";
+                : "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src belfalas-asset: data:; media-src belfalas-asset: data:; style-src 'unsafe-inline' belfalas-asset:; font-src belfalas-asset: data:; script-src belfalas-asset:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none';\">";
+
+            string head_assets;
+            string body_scripts;
+            if (!standalone_data_uris) {
+                head_assets = "<link rel=\"stylesheet\" href=\"belfalas-asset://vendor/belfalas-math.css\">";
+                body_scripts = "<script defer src=\"belfalas-asset://vendor/belfalas-math.js\"></script>\n<script defer src=\"belfalas-asset://vendor/belfalas-mermaid.js\"></script>";
+            } else {
+                string math_css = sanitize_css (load_web_resource_text ("belfalas-math.css"));
+                string math_js = load_web_resource_text ("belfalas-math.js").replace ("</script", "<\\/script");
+                string mmd_js = load_web_resource_text ("belfalas-mermaid.js").replace ("</script", "<\\/script");
+                head_assets = (math_css.length > 0) ? ("<style>\n" + math_css + "\n</style>") : "";
+                var bs = new StringBuilder ();
+                if (math_js.length > 0) bs.append ("<script>\n").append (math_js).append ("\n</script>\n");
+                if (mmd_js.length > 0) bs.append ("<script>\n").append (mmd_js).append ("\n</script>");
+                body_scripts = bs.str;
+            }
 
             return """<!DOCTYPE html>
 <html lang="en">
@@ -1078,6 +1207,7 @@ namespace Belfalas.Services {
 <meta charset="utf-8">
 %s
 <title>%s</title>
+%s
 <style>
 %s
 %s
@@ -1088,8 +1218,9 @@ namespace Belfalas.Services {
 <main class="deck">
 %s
 </main>
+%s
 </body>
-</html>""".printf (csp, escaped_title, builtin_css, safe_css, override_style, slides_sb.str);
+</html>""".printf (csp, escaped_title, head_assets, builtin_css, safe_css, override_style, slides_sb.str, body_scripts);
         }
     }
 }

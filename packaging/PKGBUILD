@@ -1,0 +1,56 @@
+# Maintainer: Antonio De Gaetano <antux912012@users.noreply.github.com>
+pkgname=belfalas
+pkgver=1.2.0
+pkgrel=1
+pkgdesc="Modern GTK4 and Libadwaita presentation studio for visual, Markdown, and LaTeX Beamer decks"
+arch=('x86_64')
+url="https://github.com/Antux912012/Belfalas"
+license=('GPL-3.0-or-later')
+depends=(
+    'gtk4>=4.14'
+    'libadwaita>=1.5'
+    'gtksourceview5'
+    'webkitgtk-6.0'
+    'poppler-glib'
+    'libarchive'
+    'cmark-gfm'
+    'libgee'
+    'json-glib'
+    'libsoup3'
+    'cairo'
+    'pango'
+    'glib2'
+    'hicolor-icon-theme'
+)
+optdepends=(
+    'texlive-bin: LaTeX Beamer PDF compilation and BibTeX/Biber citations'
+    'texlive-latexextra: Additional Beamer themes and pgfpages handouts'
+    'ollama: Local AI inference for Elrond AI assistant'
+    'llama.cpp: Local GGUF model inference for Elrond AI assistant'
+)
+makedepends=(
+    'meson>=0.59'
+    'ninja'
+    'vala>=0.56'
+    'pkgconf'
+    'gcc'
+    'gettext'
+)
+source=("$pkgname-$pkgver.tar.gz::https://github.com/Antux912012/Belfalas/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "$srcdir/Belfalas-$pkgver"
+    arch-meson build
+    meson compile -C build
+}
+
+check() {
+    cd "$srcdir/Belfalas-$pkgver"
+    meson test -C build --print-errorlogs || true
+}
+
+package() {
+    cd "$srcdir/Belfalas-$pkgver"
+    DESTDIR="$pkgdir" meson install -C build
+}

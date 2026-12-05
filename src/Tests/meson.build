@@ -48,3 +48,11 @@ office_interop_exe = executable (
     install: false
 )
 test ('office-interop-test', office_interop_exe, env: test_env)
+
+enhancement_plan_exe = executable (
+    'enhancement-plan-test',
+    files ('EnhancementPlanTest.vala'),
+    dependencies: [belfalas_engine_shared_dep],
+    install: false
+)
+test ('enhancement-plan-test', enhancement_plan_exe, env: test_env)

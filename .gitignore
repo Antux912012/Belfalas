@@ -15,8 +15,12 @@ debian/debhelper-build-stamp
 *~
 .DS_Store
 
-# Snap build artifacts
+# Snap & package build artifacts
 *.snap
+*.rpm
+rpmbuild/
+flatpak-build-dir/
+_build/
 prime/
 stage/
 parts/

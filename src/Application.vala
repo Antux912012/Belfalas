@@ -12,6 +12,7 @@ namespace Belfalas {
         private string? screenshot_dir = null;
         private Gee.HashMap<string, Window> uri_registry = new Gee.HashMap<string, Window> ();
         private Gtk.CssProvider? accent_css_provider = null;
+        public string active_gsk_backend { get; private set; default = "Auto"; }
 
         public Application () {
             Object (
@@ -90,6 +91,7 @@ namespace Belfalas {
             }
             window_added.connect ((w) => {
                 apply_window_theme_classes (w, Belfalas.Services.Settings.get_default ().app_theme == "sepia");
+                w.map.connect (() => probe_gsk_renderer (w));
             });
 
             apply_saved_color_scheme ();
@@ -197,32 +199,30 @@ namespace Belfalas {
             }
         }
 
+        private void probe_gsk_renderer (Gtk.Window w) {
+            var renderer = w.get_renderer ();
+            if (renderer == null) return;
+            string tname = GLib.Type.from_instance (renderer).name ().down ();
+            if (tname.contains ("vulkan")) {
+                active_gsk_backend = "Vulkan";
+            } else if (tname.contains ("ngl")) {
+                active_gsk_backend = "NGL";
+            } else if (tname.contains ("gl")) {
+                active_gsk_backend = "GL";
+            } else if (tname.contains ("cairo")) {
+                active_gsk_backend = "Cairo";
+            } else {
+                active_gsk_backend = GLib.Type.from_instance (renderer).name ();
+            }
+            string? requested = GLib.Environment.get_variable ("GSK_RENDERER");
+            if (requested != null && requested.down () == "vulkan" && active_gsk_backend != "Vulkan") {
+                warning ("GSK_RENDERER=vulkan was requested, but active renderer fell back cleanly to %s", active_gsk_backend);
+            }
+        }
+
         private void apply_accent_color_css (string accent_name) {
             if (accent_css_provider == null) return;
-            string hex;
-            switch (accent_name) {
-                case "teal":
-                    hex = "#2190a4";
-                    break;
-                case "green":
-                    hex = "#3a944a";
-                    break;
-                case "amber":
-                    hex = "#c88800";
-                    break;
-                case "coral":
-                    hex = "#e65b50";
-                    break;
-                case "violet":
-                    hex = "#9141ac";
-                    break;
-                case "slate":
-                    hex = "#6f8396";
-                    break;
-                default:
-                    hex = "#3584e4";
-                    break;
-            }
+            string hex = Belfalas.Widgets.AccentColorSelectorWidget.get_hex_color (accent_name);
             string css = "@define-color accent_color %s;\n@define-color accent_bg_color %s;\n".printf (hex, hex);
             accent_css_provider.load_from_string (css);
         }
@@ -356,62 +356,77 @@ namespace Belfalas {
         }
 
         public void show_shortcuts_dialog () {
-            var dialog = new Adw.Dialog ();
-            dialog.title = "Keyboard Shortcuts";
-            dialog.content_width = 520;
-            dialog.content_height = 560;
+            var win = (Gtk.ShortcutsWindow) GLib.Object.new (
+                typeof (Gtk.ShortcutsWindow),
+                transient_for: active_window,
+                modal: true
+            );
 
-            var toolbar = new Adw.ToolbarView ();
-            toolbar.add_top_bar (new Adw.HeaderBar ());
+            var section = (Gtk.ShortcutsSection) GLib.Object.new (
+                typeof (Gtk.ShortcutsSection),
+                section_name: "shortcuts",
+                title: "Shortcuts",
+                max_height: 12
+            );
 
-            var page = new Adw.PreferencesPage ();
+            var file_group = (Gtk.ShortcutsGroup) GLib.Object.new (
+                typeof (Gtk.ShortcutsGroup),
+                title: "File & Navigation"
+            );
+            file_group.add_shortcut (make_shortcut ("Command Palette", "<Control>k <Control><Shift>p"));
+            file_group.add_shortcut (make_shortcut ("New Presentation", "<Control>n"));
+            file_group.add_shortcut (make_shortcut ("Open or Import", "<Control>o"));
+            file_group.add_shortcut (make_shortcut ("Save Presentation", "<Control>s"));
+            file_group.add_shortcut (make_shortcut ("Save As", "<Control><Shift>s"));
+            file_group.add_shortcut (make_shortcut ("Find & Replace", "<Control>f"));
+            file_group.add_shortcut (make_shortcut ("Toggle Slide Sorter", "<Control><Shift>o"));
+            file_group.add_shortcut (make_shortcut ("Elrond AI Panel", "<Control><Shift>e"));
+            file_group.add_shortcut (make_shortcut ("Preferences", "<Control>comma"));
+            file_group.add_shortcut (make_shortcut ("Quit", "<Control>q"));
+            section.add_group (file_group);
 
-            var file_group = new Adw.PreferencesGroup ();
-            file_group.title = "File & Studio";
-            add_shortcut_row (file_group, "New Presentation", "Ctrl+N");
-            add_shortcut_row (file_group, "Open Presentation", "Ctrl+O");
-            add_shortcut_row (file_group, "Save Presentation", "Ctrl+S");
-            add_shortcut_row (file_group, "Save As", "Ctrl+Shift+S");
-            add_shortcut_row (file_group, "Undo", "Ctrl+Z");
-            add_shortcut_row (file_group, "Redo", "Ctrl+Shift+Z");
-            add_shortcut_row (file_group, "Elrond AI Assistant", "Ctrl+I");
-            add_shortcut_row (file_group, "Preferences", "Ctrl+,");
-            add_shortcut_row (file_group, "Quit", "Ctrl+Q");
-            page.add (file_group);
+            var canvas_group = (Gtk.ShortcutsGroup) GLib.Object.new (
+                typeof (Gtk.ShortcutsGroup),
+                title: "Canvas Authoring"
+            );
+            canvas_group.add_shortcut (make_shortcut ("Undo", "<Control>z"));
+            canvas_group.add_shortcut (make_shortcut ("Redo", "<Control><Shift>z"));
+            canvas_group.add_shortcut (make_shortcut ("Group Selection", "<Control>g"));
+            canvas_group.add_shortcut (make_shortcut ("Ungroup Selection", "<Control><Shift>g"));
+            canvas_group.add_shortcut (make_shortcut ("Lock / Unlock Item", "<Control>l"));
+            canvas_group.add_shortcut (make_shortcut ("Bring Forward", "<Control>bracketright"));
+            canvas_group.add_shortcut (make_shortcut ("Send Backward", "<Control>bracketleft"));
+            section.add_group (canvas_group);
 
-            var present_group = new Adw.PreferencesGroup ();
-            present_group.title = "Presenter Cockpit";
-            add_shortcut_row (present_group, "Start Presentation", "F5");
-            add_shortcut_row (present_group, "Next Slide / Step", "Right / Space / PgDn");
-            add_shortcut_row (present_group, "Previous Slide / Step", "Left / PgUp");
-            add_shortcut_row (present_group, "Blackout Screen", "B / .");
-            add_shortcut_row (present_group, "Whiteout Screen", "W / ,");
-            add_shortcut_row (present_group, "Toggle Laser Pointer", "L");
-            add_shortcut_row (present_group, "Jump to Slide (Presenter)", "G");
-            add_shortcut_row (present_group, "Exit Presentation", "Esc");
-            page.add (present_group);
+            var present_group = (Gtk.ShortcutsGroup) GLib.Object.new (
+                typeof (Gtk.ShortcutsGroup),
+                title: "Presenter Cockpit"
+            );
+            present_group.add_shortcut (make_shortcut ("Start Presentation", "F5"));
+            present_group.add_shortcut (make_shortcut ("Start from Beginning", "<Shift>F5"));
+            present_group.add_shortcut (make_shortcut ("Next Slide / Step", "Right space Page_Down"));
+            present_group.add_shortcut (make_shortcut ("Previous Slide / Step", "Left Page_Up"));
+            present_group.add_shortcut (make_shortcut ("Blackout Screen", "b period"));
+            present_group.add_shortcut (make_shortcut ("Whiteout Screen", "w comma"));
+            present_group.add_shortcut (make_shortcut ("Toggle Laser Pointer", "l"));
+            present_group.add_shortcut (make_shortcut ("Jump to Slide (Presenter)", "g"));
+            present_group.add_shortcut (make_shortcut ("Exit Presentation", "Escape"));
+            section.add_group (present_group);
 
-            toolbar.content = page;
-            dialog.child = toolbar;
-            dialog.present (active_window);
+            win.add_section (section);
+            win.present ();
         }
 
-        private static void add_shortcut_row (Adw.PreferencesGroup group, string title, string accel) {
-            var row = new Adw.ActionRow ();
-            row.title = title;
-
-            var pill = new Gtk.Label (accel);
-            pill.valign = Gtk.Align.CENTER;
-            pill.add_css_class ("caption");
-            pill.add_css_class ("monospace");
-            pill.add_css_class ("dim-label");
-            row.add_suffix (pill);
-
-            group.add (row);
+        private static Gtk.ShortcutsShortcut make_shortcut (string title, string accel) {
+            return (Gtk.ShortcutsShortcut) Object.new (
+                typeof (Gtk.ShortcutsShortcut),
+                title: title,
+                accelerator: accel
+            );
         }
 
         public void show_preferences_dialog () {
-            var prefs = new PreferencesDialog ();
+            var prefs = new PreferencesDialog (active_gsk_backend);
             prefs.stage_appearance_changed.connect (() => {
                 foreach (var w in get_windows ()) {
                     var bwin = w as Window;

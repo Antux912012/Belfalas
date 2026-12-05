@@ -42,6 +42,11 @@ namespace Belfalas.Services {
         private bool _hw_acceleration = true;
         private int _gpu_backend = 0;
         private int _animation_physics = 0;
+        private bool _grid_enabled = false;
+        private int _grid_size = 32;
+        private bool _snap_to_grid = false;
+        private int _export_png_dpi = 150;
+        private int _handout_slides_per_page = 4;
         private string[] _recent_files = {};
 
         public static Settings get_default () {
@@ -236,6 +241,52 @@ namespace Belfalas.Services {
                 _animation_physics = clamped;
                 persist_hardware_ini ();
                 appearance_changed ();
+            }
+        }
+
+        public bool grid_enabled {
+            get { return has_key ("grid-enabled") ? schema.get_boolean ("grid-enabled") : _grid_enabled; }
+            set {
+                if (has_key ("grid-enabled")) schema.set_boolean ("grid-enabled", value);
+                _grid_enabled = value;
+                appearance_changed ();
+            }
+        }
+
+        public int grid_size {
+            get { return has_key ("grid-size") ? schema.get_int ("grid-size") : _grid_size; }
+            set {
+                int clamped = value.clamp (8, 128);
+                if (has_key ("grid-size")) schema.set_int ("grid-size", clamped);
+                _grid_size = clamped;
+                appearance_changed ();
+            }
+        }
+
+        public bool snap_to_grid {
+            get { return has_key ("snap-to-grid") ? schema.get_boolean ("snap-to-grid") : _snap_to_grid; }
+            set {
+                if (has_key ("snap-to-grid")) schema.set_boolean ("snap-to-grid", value);
+                _snap_to_grid = value;
+                appearance_changed ();
+            }
+        }
+
+        public int export_png_dpi {
+            get { return has_key ("export-png-dpi") ? schema.get_int ("export-png-dpi") : _export_png_dpi; }
+            set {
+                int clamped = value.clamp (72, 600);
+                if (has_key ("export-png-dpi")) schema.set_int ("export-png-dpi", clamped);
+                _export_png_dpi = clamped;
+            }
+        }
+
+        public int handout_slides_per_page {
+            get { return has_key ("handout-slides-per-page") ? schema.get_int ("handout-slides-per-page") : _handout_slides_per_page; }
+            set {
+                int normalized = (value == 2 || value == 4 || value == 6) ? value : 4;
+                if (has_key ("handout-slides-per-page")) schema.set_int ("handout-slides-per-page", normalized);
+                _handout_slides_per_page = normalized;
             }
         }
 

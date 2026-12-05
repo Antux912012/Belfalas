@@ -34,6 +34,15 @@ namespace Belfalas.Engines.Canvas {
         private bool editing = false;
         private string original_text = "";
 
+        private Pango.Layout? cached_layout = null;
+        private string cached_text = "";
+        private string cached_font_family = "";
+        private int cached_font_size = 0;
+        private string cached_font_style = "";
+        private int cached_justification = -1;
+        private int cached_width = -1;
+        private double cached_scale = -1.0;
+
         public signal void text_committed (CanvasItemModel item, string old_text, string new_text);
 
         public TextItemWidget (CanvasItemModel item) {
@@ -42,15 +51,20 @@ namespace Belfalas.Engines.Canvas {
             var click = new Gtk.GestureClick ();
             click.set_button (Gdk.BUTTON_PRIMARY);
             click.pressed.connect ((n_press, x, y) => {
-                if (n_press == 2 && !editing) {
+                if (n_press == 2 && !editing && !item.locked) {
                     begin_edit ();
                 }
             });
             add_controller (click);
         }
 
+        public override void invalidate_cache () {
+            cached_layout = null;
+            base.invalidate_cache ();
+        }
+
         public void begin_edit () {
-            if (editing) return;
+            if (editing || item.locked) return;
             editing = true;
             original_text = item.text;
 
@@ -114,6 +128,7 @@ namespace Belfalas.Engines.Canvas {
 
             if (save && new_text != original_text) {
                 item.text = new_text;
+                cached_layout = null;
                 text_committed (item, original_text, new_text);
             }
             queue_draw ();
@@ -187,6 +202,55 @@ namespace Belfalas.Engines.Canvas {
             }
         }
 
+        private Pango.Layout ensure_layout (int width) {
+            if (cached_layout != null
+                && cached_text == item.text
+                && cached_font_family == item.font_family
+                && cached_font_size == item.font_size
+                && cached_font_style == item.font_style
+                && cached_justification == item.justification
+                && cached_width == width
+                && Math.fabs (cached_scale - scale) < 0.0001) {
+                return cached_layout;
+            }
+
+            double font_px = Math.fmax (1.0, 5.3 * scale * (double) item.font_size);
+            var desc = CanvasRenderer.build_font_description (item.font_family, item.font_style, font_px);
+
+            var layout = create_pango_layout (null);
+            layout.set_font_description (desc);
+            layout.set_width ((int) (width * Pango.SCALE));
+            layout.set_wrap (Pango.WrapMode.WORD_CHAR);
+            layout.set_text (item.text, -1);
+
+            switch (item.justification) {
+                case 1:
+                    layout.set_alignment (Pango.Alignment.CENTER);
+                    break;
+                case 2:
+                    layout.set_alignment (Pango.Alignment.RIGHT);
+                    break;
+                case 3:
+                    layout.set_justify (true);
+                    layout.set_alignment (Pango.Alignment.LEFT);
+                    break;
+                case 0:
+                default:
+                    layout.set_alignment (Pango.Alignment.LEFT);
+                    break;
+            }
+
+            cached_layout = layout;
+            cached_text = item.text;
+            cached_font_family = item.font_family;
+            cached_font_size = item.font_size;
+            cached_font_style = item.font_style;
+            cached_justification = item.justification;
+            cached_width = width;
+            cached_scale = scale;
+            return cached_layout;
+        }
+
         protected override bool is_editing () {
             return editing;
         }
@@ -200,9 +264,42 @@ namespace Belfalas.Engines.Canvas {
             }
         }
 
-        protected override void draw_content (Cairo.Context cr, int width, int height) {
-            if (editing) return;
-            CanvasRenderer.draw_text_item (cr, item, 0.0, 0.0, (double) width, (double) height, scale);
+        protected override void snapshot_content (Gtk.Snapshot snapshot, int width, int height) {
+            if (editing || width <= 0 || height <= 0) return;
+
+            var layout = ensure_layout (width);
+            int text_w, text_h;
+            layout.get_pixel_size (out text_w, out text_h);
+
+            double vy;
+            switch (item.vertical_align) {
+                case 0:
+                    vy = 0.0;
+                    break;
+                case 2:
+                    vy = (double) height - (double) text_h;
+                    break;
+                case 1:
+                default:
+                    vy = ((double) height - (double) text_h) / 2.0;
+                    break;
+            }
+
+            Gdk.RGBA rgba;
+            if (!Utils.parse_rgba (item.color, out rgba)) {
+                Utils.parse_rgba ("#FFFFFF", out rgba);
+            }
+
+            var bounds = Graphene.Rect () {
+                origin = Graphene.Point () { x = 0.0f, y = 0.0f },
+                size = Graphene.Size () { width = (float) width, height = (float) height }
+            };
+            snapshot.push_clip (bounds);
+            snapshot.save ();
+            snapshot.translate (Graphene.Point () { x = 0.0f, y = (float) vy });
+            snapshot.append_layout (layout, rgba);
+            snapshot.restore ();
+            snapshot.pop ();
         }
 
         public override void dispose () {
@@ -210,6 +307,7 @@ namespace Belfalas.Engines.Canvas {
                 item.text = edit_view.buffer.text;
                 editing = false;
             }
+            cached_layout = null;
             cleanup_edit_css ();
             if (edit_scroller != null) {
                 edit_scroller.unparent ();

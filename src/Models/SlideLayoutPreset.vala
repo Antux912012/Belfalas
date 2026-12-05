@@ -47,6 +47,68 @@ namespace Belfalas.Models {
         }
     }
 
+    /**
+     * Master template defining shared background and locked theme items.
+     */
+    public class SlideMasterModel : GLib.Object {
+        public string id { get; set; default = GLib.Uuid.string_random (); }
+        public string name { get; set; default = "Default Master"; }
+        public string background_hex { get; set; default = "#ffffff"; }
+        public string background_gradient { get; set; default = ""; }
+        public string title_font { get; set; default = "Sans Bold 32"; }
+        public string body_font { get; set; default = "Sans 20"; }
+        public string accent_hex { get; set; default = "#3584e4"; }
+        public string footer_text { get; set; default = ""; }
+        public bool show_slide_number { get; set; default = true; }
+        public Gee.ArrayList<CanvasItemModel> items { get; set; }
+
+        public SlideMasterModel () {
+            items = new Gee.ArrayList<CanvasItemModel> ();
+        }
+
+        public SlideMasterModel clone_master () {
+            var copy = new SlideMasterModel ();
+            copy.id = id;
+            copy.name = name;
+            copy.background_hex = background_hex;
+            copy.background_gradient = background_gradient;
+            copy.title_font = title_font;
+            copy.body_font = body_font;
+            copy.accent_hex = accent_hex;
+            copy.footer_text = footer_text;
+            copy.show_slide_number = show_slide_number;
+            foreach (var it in items) {
+                copy.items.add (it.clone_item ());
+            }
+            return copy;
+        }
+    }
+
+    /**
+     * Custom placeholder layout inheriting from a SlideMasterModel.
+     */
+    public class CustomLayoutModel : GLib.Object {
+        public string id { get; set; default = GLib.Uuid.string_random (); }
+        public string master_id { get; set; default = ""; }
+        public string name { get; set; default = "Custom Layout"; }
+        public Gee.ArrayList<CanvasItemModel> placeholders { get; set; }
+
+        public CustomLayoutModel () {
+            placeholders = new Gee.ArrayList<CanvasItemModel> ();
+        }
+
+        public CustomLayoutModel clone_layout () {
+            var copy = new CustomLayoutModel ();
+            copy.id = id;
+            copy.master_id = master_id;
+            copy.name = name;
+            foreach (var ph in placeholders) {
+                copy.placeholders.add (ph.clone_item ());
+            }
+            return copy;
+        }
+    }
+
     public class SlideLayoutPreset : GLib.Object {
 
         public static SlideModel create_canvas_slide (

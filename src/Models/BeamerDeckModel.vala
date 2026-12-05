@@ -12,6 +12,8 @@ namespace Belfalas.Models {
         public Gee.HashMap<int, string> per_page_notes { get; owned set; }
         public GLib.Bytes? cached_pdf_bytes { get; set; default = null; }
         public bool trusted_for_autocompile { get; set; default = true; }
+        public string bib_source { get; set; default = ""; }
+        public bool handout_mode { get; set; default = false; }
 
         public BeamerDeckModel () {
             this.per_page_notes = new Gee.HashMap<int, string> ();

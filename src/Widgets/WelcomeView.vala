@@ -8,7 +8,12 @@ namespace Belfalas.Widgets {
 
     public class WelcomeView : Gtk.Box {
         public signal void new_presentation_requested (EngineKind kind);
+        public signal void new_canvas_requested ();
+        public signal void new_web_requested ();
+        public signal void new_beamer_requested ();
         public signal void open_file_requested ();
+        public signal void open_requested ();
+        public signal void open_or_import_requested ();
         public signal void recent_file_activated (string uri);
 
         private Gtk.Box recent_section;
@@ -16,6 +21,37 @@ namespace Belfalas.Widgets {
 
         public WelcomeView () {
             Object (orientation: Gtk.Orientation.VERTICAL, spacing: 0);
+        }
+
+        public static Gtk.FileFilter build_open_or_import_filter () {
+            var filter = new Gtk.FileFilter ();
+            filter.name = "Presentations & Decks (.belfalas, .spice, .pptx, .odp, .tex, .md)";
+            string[] patterns = { "*.belfalas", "*.spice", "*.pptx", "*.odp", "*.tex", "*.md", "*.qmd" };
+            foreach (string pat in patterns) {
+                filter.add_pattern (pat);
+            }
+            return filter;
+        }
+
+        private void trigger_new_presentation (EngineKind kind) {
+            new_presentation_requested (kind);
+            switch (kind) {
+                case EngineKind.WEB_MARKDOWN:
+                    new_web_requested ();
+                    break;
+                case EngineKind.LATEX_BEAMER:
+                    new_beamer_requested ();
+                    break;
+                default:
+                    new_canvas_requested ();
+                    break;
+            }
+        }
+
+        private void trigger_open_or_import () {
+            open_file_requested ();
+            open_requested ();
+            open_or_import_requested ();
         }
 
         construct {
@@ -44,7 +80,15 @@ namespace Belfalas.Widgets {
 
             var title_row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 12);
             title_row.halign = Gtk.Align.CENTER;
-            var app_icon = new Gtk.Image.from_icon_name (Config.APP_ID);
+            var app_icon = new Gtk.Image ();
+            try {
+                GLib.resources_get_info ("/io/github/Antux912012/Belfalas/icons/io.github.Antux912012.Belfalas.svg", GLib.ResourceLookupFlags.NONE, null, null);
+                app_icon.set_from_paintable (
+                    Gdk.Texture.from_resource ("/io/github/Antux912012/Belfalas/icons/io.github.Antux912012.Belfalas.svg")
+                );
+            } catch (GLib.Error e) {
+                app_icon.set_from_icon_name ("io.github.Antux912012.Belfalas");
+            }
             app_icon.pixel_size = 48;
             title_row.append (app_icon);
 
@@ -61,29 +105,23 @@ namespace Belfalas.Widgets {
             title_row.append (title_col);
             hero.append (title_row);
 
-            var btn_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 10);
+            var btn_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 12);
             btn_box.halign = Gtk.Align.CENTER;
 
             var new_btn = new Gtk.Button.with_label ("New Presentation");
             new_btn.add_css_class ("suggested-action");
             new_btn.add_css_class ("pill");
             new_btn.add_css_class ("belfalas-hero-btn");
-            new_btn.clicked.connect (() => new_presentation_requested (EngineKind.CANVAS));
+            new_btn.clicked.connect (() => trigger_new_presentation (EngineKind.CANVAS));
 
-            var open_btn = new Gtk.Button.with_label ("Open…");
+            var open_btn = new Gtk.Button.with_label ("Open or Import…");
             open_btn.add_css_class ("pill");
             open_btn.add_css_class ("belfalas-hero-btn");
-            open_btn.clicked.connect (() => open_file_requested ());
-
-            var import_btn = new Gtk.Button.with_label ("Import Deck / Imladris (.qmd/.pptx)");
-            import_btn.add_css_class ("pill");
-            import_btn.add_css_class ("belfalas-hero-btn");
-            import_btn.tooltip_text = "Import Quarto (.qmd), Markdown (.md), LaTeX (.tex), PowerPoint, ODP, Keynote, or Spice-Up decks";
-            import_btn.clicked.connect (() => open_file_requested ());
+            open_btn.tooltip_text = "Open .belfalas or import .spice, .pptx, .odp, .tex, and .md decks";
+            open_btn.clicked.connect (trigger_open_or_import);
 
             btn_box.append (new_btn);
             btn_box.append (open_btn);
-            btn_box.append (import_btn);
             hero.append (btn_box);
             content.append (hero);
 
@@ -145,7 +183,7 @@ namespace Belfalas.Widgets {
             var card_btn = new Gtk.Button ();
             card_btn.add_css_class ("card");
             card_btn.add_css_class ("belfalas-capability-card");
-            card_btn.clicked.connect (() => new_presentation_requested (kind));
+            card_btn.clicked.connect (() => trigger_new_presentation (kind));
 
             var inner = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
 

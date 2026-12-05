@@ -31,6 +31,7 @@ namespace Belfalas.Engines.Web {
         private int pending_build_step = int.MAX;
         private bool page_loaded = false;
         private bool is_disposed = false;
+        public bool show_notes_in_print { get; set; default = false; }
         private GLib.Cancellable? js_cancellable = null;
         private ulong decide_policy_id = 0;
         private ulong load_changed_id = 0;
@@ -69,7 +70,36 @@ namespace Belfalas.Engines.Web {
 
             string host = mi.fetch (1);
             string fname = mi.fetch (2);
-            if (!MarkdownRenderer.is_safe_asset_filename (fname) || view_registry == null) {
+            if (!MarkdownRenderer.is_safe_asset_filename (fname)) {
+                request.finish_error (new GLib.IOError.NOT_FOUND ("Asset not found"));
+                return;
+            }
+
+            if (host == "vendor" || host == "local") {
+                GLib.Bytes? res_bytes = MarkdownRenderer.load_web_resource_bytes (fname);
+                if (res_bytes == null) {
+                    string katex_candidate = Path.build_filename ("/usr/share/javascript/katex", fname);
+                    if (FileUtils.test (katex_candidate, FileTest.IS_REGULAR)) {
+                        try {
+                            uint8[] raw;
+                            FileUtils.get_data (katex_candidate, out raw);
+                            res_bytes = new GLib.Bytes (raw);
+                        } catch (GLib.Error e) {}
+                    }
+                }
+                if (res_bytes == null) {
+                    request.finish_error (new GLib.IOError.NOT_FOUND ("Vendor asset not found"));
+                    return;
+                }
+                string mime = fname.has_suffix (".js") ? "application/javascript; charset=utf-8"
+                    : fname.has_suffix (".css") ? "text/css; charset=utf-8"
+                    : AssetStore.guess_mime_type (fname);
+                var stream = new GLib.MemoryInputStream.from_bytes (res_bytes);
+                request.finish (stream, (int64) res_bytes.get_size (), mime);
+                return;
+            }
+
+            if (view_registry == null) {
                 request.finish_error (new GLib.IOError.NOT_FOUND ("Asset not found"));
                 return;
             }
@@ -255,6 +285,9 @@ namespace Belfalas.Engines.Web {
         private string build_preview_html (Presentation pres) {
             string base_html = MarkdownRenderer.build_deck_html (pres, false, false);
             base_html = base_html.replace ("belfalas-asset://deck/", "belfalas-asset://%s/".printf (view_id));
+            string print_notes_css = show_notes_in_print
+                ? "@media print { .notes, .belfalas-notes { display: block !important; margin-top: 1.5em; padding: 0.75em 1em; border-left: 3px solid var(--slide-accent, #3584E4); background: rgba(127, 127, 127, 0.12); font-size: 0.95rem; line-height: 1.4; white-space: pre-wrap; } }\n"
+                : "";
             string base_layout_css = """<style id="belfalas-base-layout">
 html, body { margin: 0; padding: 0; width: 100%%; height: 100%%; background: var(--slide-bg, #18191E); color: var(--slide-fg, #F5F6FA); font-family: var(--font-body, sans-serif); overflow: hidden; }
 main.deck { width: 100vw; height: 100vh; position: relative; }
@@ -268,7 +301,12 @@ section.slide pre { padding: 1em; overflow-x: auto; }
 section.slide img { max-width: 100%%; max-height: 65vh; object-fit: contain; }
 .fragment { opacity: 0.0; transition: opacity 150ms ease; }
 .fragment.visible { opacity: 1.0; }
-</style>""";
+@media print {
+  html, body, main.deck { height: auto; overflow: visible; }
+  section.slide { display: flex !important; page-break-after: always; break-after: page; height: 100vh; }
+  .fragment { opacity: 1.0 !important; }
+}
+%s</style>""".printf (print_notes_css);
             return base_html.replace ("</head>", base_layout_css + "\n</head>");
         }
 

@@ -10,9 +10,13 @@ namespace Belfalas.Widgets {
     public class SlideSidebar : Gtk.Box {
         public signal void slide_selected (int index);
         public signal void add_slide_requested (SlideLayoutKind layout);
+        public signal void layout_preset_requested (SlideLayoutKind layout);
+        public signal void master_view_toggled (bool active);
         public signal void move_slide_requested (int from_index, int to_index);
         public signal void duplicate_slide_requested (int index);
         public signal void delete_slide_requested (int index);
+
+        public Gtk.ToggleButton master_toggle_btn { get; private set; }
 
         private Gtk.ListBox list_box;
         private Gtk.Label count_lbl;
@@ -30,27 +34,39 @@ namespace Belfalas.Widgets {
 
         construct {
             add_css_class ("belfalas-slide-sidebar");
-            var header = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
-            header.margin_top = 8;
-            header.margin_bottom = 8;
-            header.margin_start = 12;
-            header.margin_end = 12;
+
+            var toolbar_view = new Adw.ToolbarView ();
+            toolbar_view.vexpand = true;
+            toolbar_view.hexpand = true;
+
+            var header = new Adw.HeaderBar () {
+                show_start_title_buttons = false,
+                show_end_title_buttons = false
+            };
+            header.add_css_class ("flat");
 
             var title_lbl = new Gtk.Label ("Slides");
             title_lbl.add_css_class ("heading");
-            title_lbl.hexpand = true;
             title_lbl.xalign = 0.0f;
-            header.append (title_lbl);
+            header.pack_start (title_lbl);
+
+            master_toggle_btn = new Gtk.ToggleButton ();
+            master_toggle_btn.icon_name = "view-paged-symbolic";
+            master_toggle_btn.tooltip_text = "Toggle Slide Master View";
+            master_toggle_btn.add_css_class ("flat");
+            master_toggle_btn.toggled.connect (() => {
+                master_view_toggled (master_toggle_btn.active);
+            });
+            header.pack_end (master_toggle_btn);
 
             count_lbl = new Gtk.Label ("0");
             count_lbl.add_css_class ("caption");
             count_lbl.add_css_class ("numeric");
             count_lbl.add_css_class ("dim-label");
             count_lbl.valign = Gtk.Align.CENTER;
-            header.append (count_lbl);
+            header.pack_end (count_lbl);
 
-            append (header);
-            append (new Gtk.Separator (Gtk.Orientation.HORIZONTAL));
+            toolbar_view.add_top_bar (header);
 
             var scrolled = new Gtk.ScrolledWindow ();
             scrolled.vexpand = true;
@@ -65,16 +81,14 @@ namespace Belfalas.Widgets {
             });
 
             scrolled.child = list_box;
-            append (scrolled);
-
-            append (new Gtk.Separator (Gtk.Orientation.HORIZONTAL));
+            toolbar_view.set_content (scrolled);
 
             // Bottom + Add Slide layout popover
             var footer = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
-            footer.margin_top = 8;
+            footer.margin_top = 6;
             footer.margin_bottom = 8;
-            footer.margin_start = 12;
-            footer.margin_end = 12;
+            footer.margin_start = 10;
+            footer.margin_end = 10;
 
             add_btn = new Gtk.MenuButton ();
             add_btn.add_css_class ("belfalas-sidebar-add-btn");
@@ -102,6 +116,7 @@ namespace Belfalas.Widgets {
                 item_btn.clicked.connect (() => {
                     layout_popover.popdown ();
                     add_slide_requested (k);
+                    layout_preset_requested (k);
                 });
                 layout_box.append (item_btn);
             }
@@ -109,7 +124,8 @@ namespace Belfalas.Widgets {
             add_btn.popover = layout_popover;
 
             footer.append (add_btn);
-            append (footer);
+            toolbar_view.add_bottom_bar (footer);
+            append (toolbar_view);
 
             // Context menu actions
             action_group = new GLib.SimpleActionGroup ();

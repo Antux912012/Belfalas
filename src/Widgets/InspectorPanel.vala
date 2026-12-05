@@ -36,6 +36,10 @@ namespace Belfalas.Widgets {
         public signal void beamer_theme_changed (ThemePreset preset, string theme_tex);
         public signal void beamer_settings_changed ();
         public signal void beamer_recompile_requested ();
+        public signal void layout_applied (SlideLayoutKind layout);
+        public signal void master_changed (string master_id);
+        public signal void edit_master_requested ();
+        public signal void edit_equation_requested (CanvasItemModel item);
 
         private Presentation? presentation = null;
         private SlideModel? current_slide = null;
@@ -44,11 +48,12 @@ namespace Belfalas.Widgets {
         private HistoryManager? history = null;
         private bool updating = false;
 
-        private Gtk.Box nav_box;
-        private Gtk.ToggleButton slide_tab_btn;
-        private Gtk.ToggleButton item_tab_btn;
-
-        private Adw.PreferencesPage page;
+        private Adw.HeaderBar header_bar;
+        private Adw.ViewSwitcher view_switcher;
+        private Gtk.Label header_title_lbl;
+        private Gtk.Stack mode_stack;
+        private Adw.ViewStack canvas_stack;
+        private Gtk.Stack item_inner_stack;
 
         // Canvas Slide group
         private Adw.PreferencesGroup slide_group;
@@ -57,6 +62,10 @@ namespace Belfalas.Widgets {
         private Adw.ComboRow transition_row;
         private Adw.SpinRow transition_duration_row;
         private Adw.ComboRow canvas_theme_row;
+        private Adw.ComboRow layout_apply_row;
+        private Adw.ComboRow master_select_row;
+        private Adw.EntryRow master_footer_row;
+        private Adw.SwitchRow master_num_row;
 
         // Canvas Text group
         private Adw.PreferencesGroup text_group;
@@ -76,10 +85,14 @@ namespace Belfalas.Widgets {
         private Adw.SpinRow y_row;
         private Adw.SpinRow w_row;
         private Adw.SpinRow h_row;
+        private Adw.SpinRow rotation_row;
+        private Adw.SwitchRow lock_row;
 
         // Canvas Shape group
         private Adw.PreferencesGroup shape_group;
         private ColorButton shape_fill_btn;
+        private ColorButton shape_stroke_btn;
+        private Adw.SpinRow shape_stroke_width_row;
         private Adw.SpinRow shape_radius_row;
         private Adw.SpinRow shape_step_row;
         private Adw.ComboRow shape_build_anim_row;
@@ -90,6 +103,32 @@ namespace Belfalas.Widgets {
         private Adw.SpinRow image_radius_row;
         private Adw.SpinRow image_step_row;
         private Adw.ComboRow image_build_anim_row;
+
+        // Canvas Equation group
+        private Adw.PreferencesGroup equation_group;
+        private Adw.EntryRow equation_latex_row;
+        private ColorButton equation_color_btn;
+        private Adw.SpinRow equation_size_row;
+        private Adw.SpinRow equation_step_row;
+        private Adw.ComboRow equation_build_anim_row;
+
+        // Canvas Table group
+        private Adw.PreferencesGroup table_group;
+        private Gtk.Label table_dim_lbl;
+        private Gtk.TextView table_json_view;
+        private ColorButton table_color_btn;
+        private Adw.SpinRow table_size_row;
+        private Adw.SpinRow table_step_row;
+        private Adw.ComboRow table_build_anim_row;
+
+        // Canvas Chart group
+        private Adw.PreferencesGroup chart_group;
+        private Adw.ComboRow chart_type_row;
+        private Adw.EntryRow chart_title_row;
+        private Gtk.TextView chart_json_view;
+        private ColorButton chart_color_btn;
+        private Adw.SpinRow chart_step_row;
+        private Adw.ComboRow chart_build_anim_row;
 
         // Web Deck group
         private Adw.PreferencesGroup web_group;
@@ -207,71 +246,131 @@ namespace Belfalas.Widgets {
         }
 
         construct {
+            var toolbar_view = new Adw.ToolbarView ();
+            toolbar_view.vexpand = true;
+            toolbar_view.hexpand = true;
 
-            var header = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
-            header.margin_top = 8;
-            header.margin_bottom = 8;
-            header.margin_start = 12;
-            header.margin_end = 12;
+            header_bar = new Adw.HeaderBar () {
+                show_start_title_buttons = false,
+                show_end_title_buttons = false
+            };
+            header_bar.add_css_class ("flat");
 
-            var title_lbl = new Gtk.Label ("Inspector");
-            title_lbl.add_css_class ("heading");
-            title_lbl.hexpand = true;
-            title_lbl.xalign = 0.0f;
-            header.append (title_lbl);
+            header_title_lbl = new Gtk.Label ("Inspector");
+            header_title_lbl.add_css_class ("heading");
 
-            nav_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
-            nav_box.add_css_class ("linked");
-            nav_box.valign = Gtk.Align.CENTER;
+            canvas_stack = new Adw.ViewStack ();
+            view_switcher = new Adw.ViewSwitcher () {
+                policy = Adw.ViewSwitcherPolicy.WIDE,
+                stack = canvas_stack
+            };
+            header_bar.title_widget = view_switcher;
+            toolbar_view.add_top_bar (header_bar);
 
-            slide_tab_btn = new Gtk.ToggleButton.with_label ("Slide");
-            slide_tab_btn.active = true;
-            slide_tab_btn.toggled.connect (() => {
-                if (!updating) update_visibility ();
-            });
-
-            item_tab_btn = new Gtk.ToggleButton.with_label ("Item");
-            item_tab_btn.set_group (slide_tab_btn);
-            item_tab_btn.toggled.connect (() => {
-                if (!updating) update_visibility ();
-            });
-
-            nav_box.append (slide_tab_btn);
-            nav_box.append (item_tab_btn);
-            header.append (nav_box);
-
-            append (header);
-            append (new Gtk.Separator (Gtk.Orientation.HORIZONTAL));
-
-            var scrolled = new Gtk.ScrolledWindow ();
-            scrolled.vexpand = true;
-            scrolled.hscrollbar_policy = Gtk.PolicyType.NEVER;
-
-            page = new Adw.PreferencesPage ();
             build_canvas_slide_group ();
             build_text_group ();
             build_shape_group ();
             build_image_group ();
+            build_equation_group ();
+            build_table_group ();
+            build_chart_group ();
             build_arrange_group ();
             build_web_group ();
             build_beamer_group ();
 
-            page.add (slide_group);
-            page.add (text_group);
-            page.add (shape_group);
-            page.add (image_group);
-            page.add (arrange_group);
-            page.add (web_group);
-            page.add (beamer_group);
+            // Canvas Slide Tab
+            var slide_page = new Adw.PreferencesPage ();
+            slide_page.add (slide_group);
+            var slide_scroll = new Gtk.ScrolledWindow () {
+                vexpand = true,
+                hscrollbar_policy = Gtk.PolicyType.NEVER,
+                child = slide_page
+            };
+            canvas_stack.add_titled_with_icon (slide_scroll, "slide", "Slide", "view-paged-symbolic");
 
-            scrolled.child = page;
-            append (scrolled);
+            // Canvas Item Tab (Empty StatusPage vs Properties)
+            item_inner_stack = new Gtk.Stack () {
+                transition_type = Gtk.StackTransitionType.CROSSFADE
+            };
+            var empty_item_status = new Adw.StatusPage () {
+                icon_name = "edit-select-all-symbolic",
+                title = "No Item Selected",
+                description = "Select an element on the slide canvas to inspect and edit its properties."
+            };
+            empty_item_status.add_css_class ("compact");
+            item_inner_stack.add_named (empty_item_status, "empty");
+
+            var item_page = new Adw.PreferencesPage ();
+            item_page.add (text_group);
+            item_page.add (shape_group);
+            item_page.add (image_group);
+            item_page.add (equation_group);
+            item_page.add (table_group);
+            item_page.add (chart_group);
+            item_page.add (arrange_group);
+            var item_scroll = new Gtk.ScrolledWindow () {
+                vexpand = true,
+                hscrollbar_policy = Gtk.PolicyType.NEVER,
+                child = item_page
+            };
+            item_inner_stack.add_named (item_scroll, "props");
+            canvas_stack.add_titled_with_icon (item_inner_stack, "item", "Item", "edit-select-all-symbolic");
+
+            // Outer Mode Stack (empty / canvas / web / beamer)
+            mode_stack = new Gtk.Stack () {
+                vexpand = true,
+                hexpand = true,
+                transition_type = Gtk.StackTransitionType.CROSSFADE
+            };
+
+            var no_pres_status = new Adw.StatusPage () {
+                icon_name = "x-office-presentation-symbolic",
+                title = "Inspector",
+                description = "Open or create a presentation to inspect slide properties."
+            };
+            no_pres_status.add_css_class ("compact");
+            mode_stack.add_named (no_pres_status, "empty");
+            mode_stack.add_named (canvas_stack, "canvas");
+
+            var web_page = new Adw.PreferencesPage ();
+            web_page.add (web_group);
+            mode_stack.add_named (new Gtk.ScrolledWindow () {
+                vexpand = true,
+                hscrollbar_policy = Gtk.PolicyType.NEVER,
+                child = web_page
+            }, "web");
+
+            var beamer_page = new Adw.PreferencesPage ();
+            beamer_page.add (beamer_group);
+            mode_stack.add_named (new Gtk.ScrolledWindow () {
+                vexpand = true,
+                hscrollbar_policy = Gtk.PolicyType.NEVER,
+                child = beamer_page
+            }, "beamer");
+
+            toolbar_view.set_content (mode_stack);
+            append (toolbar_view);
 
             update_visibility ();
         }
 
         public void set_history_manager (HistoryManager? manager) {
             this.history = manager;
+        }
+
+        public void bind_presentation (Presentation? pres) {
+            SlideModel? slide = (pres != null && pres.current_slide_index >= 0 && pres.current_slide_index < pres.slides.size)
+                ? pres.slides[pres.current_slide_index]
+                : null;
+            set_context (pres, slide, null);
+        }
+
+        public void bind_slide (SlideModel? slide) {
+            set_context (presentation, slide, null);
+        }
+
+        public void bind_item (CanvasItemModel? item) {
+            set_context (presentation, current_slide, item);
         }
 
         public void set_context (Presentation? pres, SlideModel? slide, CanvasItemModel? item) {
@@ -281,11 +380,7 @@ namespace Belfalas.Widgets {
             if (item != last_selected_item) {
                 last_selected_item = item;
                 updating = true;
-                if (item != null) {
-                    item_tab_btn.active = true;
-                } else {
-                    slide_tab_btn.active = true;
-                }
+                canvas_stack.visible_child_name = (item != null) ? "item" : "slide";
                 updating = false;
             }
             sync_from_model ();
@@ -413,6 +508,77 @@ namespace Belfalas.Widgets {
             theme_action_row.add_suffix (apply_btn);
             slide_group.add (canvas_theme_row);
             slide_group.add (theme_action_row);
+
+            layout_apply_row = new Adw.ComboRow ();
+            layout_apply_row.title = "Slide Layout";
+            var layout_names = new Gtk.StringList (null);
+            foreach (var lk in SlideLayoutKind.all ()) {
+                layout_names.append (lk.display_name ());
+            }
+            layout_apply_row.model = layout_names;
+            var apply_layout_btn = new Gtk.Button.with_label ("Apply Layout");
+            apply_layout_btn.valign = Gtk.Align.CENTER;
+            apply_layout_btn.clicked.connect (() => {
+                var all_layouts = SlideLayoutKind.all ();
+                uint sel = layout_apply_row.selected;
+                if (sel < all_layouts.length) {
+                    layout_applied (all_layouts[(int) sel]);
+                }
+            });
+            layout_apply_row.add_suffix (apply_layout_btn);
+            slide_group.add (layout_apply_row);
+
+            master_select_row = new Adw.ComboRow ();
+            master_select_row.title = "Slide Master";
+            master_select_row.model = new Gtk.StringList ({ "Default Master" });
+            master_select_row.notify["selected"].connect (() => {
+                if (updating || presentation == null || current_slide == null) return;
+                uint sel = master_select_row.selected;
+                string new_mid = "";
+                if (sel > 0 && (int) (sel - 1) < presentation.masters.size) {
+                    new_mid = presentation.masters[(int) (sel - 1)].id;
+                }
+                if (current_slide.master_id != new_mid) {
+                    string old_mid = current_slide.master_id;
+                    var target = current_slide;
+                    push_or_run (new LambdaCommand ("Assign Slide Master",
+                        () => { target.master_id = new_mid; },
+                        () => { target.master_id = old_mid; }
+                    ));
+                    master_changed (new_mid);
+                    slide_changed ();
+                    sync_from_model ();
+                }
+            });
+            var edit_master_btn = new Gtk.Button.with_label ("Edit…");
+            edit_master_btn.valign = Gtk.Align.CENTER;
+            edit_master_btn.clicked.connect (() => edit_master_requested ());
+            master_select_row.add_suffix (edit_master_btn);
+            slide_group.add (master_select_row);
+
+            master_footer_row = new Adw.EntryRow ();
+            master_footer_row.title = "Master Footer";
+            master_footer_row.changed.connect (() => {
+                if (updating || presentation == null || current_slide == null) return;
+                var m = presentation.find_master_by_id (current_slide.master_id);
+                if (m != null && m.footer_text != master_footer_row.text) {
+                    m.footer_text = master_footer_row.text;
+                    slide_changed ();
+                }
+            });
+            slide_group.add (master_footer_row);
+
+            master_num_row = new Adw.SwitchRow ();
+            master_num_row.title = "Show Slide Number";
+            master_num_row.notify["active"].connect (() => {
+                if (updating || presentation == null || current_slide == null) return;
+                var m = presentation.find_master_by_id (current_slide.master_id);
+                if (m != null && m.show_slide_number != master_num_row.active) {
+                    m.show_slide_number = master_num_row.active;
+                    slide_changed ();
+                }
+            });
+            slide_group.add (master_num_row);
         }
 
         private void build_text_group () {
@@ -597,6 +763,40 @@ namespace Belfalas.Widgets {
             });
             shape_group.add (shape_radius_row);
 
+            var stroke_row = new Adw.ActionRow ();
+            stroke_row.title = "Stroke Color";
+            shape_stroke_btn = new ColorButton (false);
+            shape_stroke_btn.color_changed.connect ((val) => {
+                if (updating || current_item == null) return;
+                string old_val = current_item.stroke_color;
+                if (old_val == val) return;
+                var target = current_item;
+                push_or_run (new LambdaCommand ("Change Stroke Color",
+                    () => { target.stroke_color = val; },
+                    () => { target.stroke_color = old_val; }
+                ));
+                item_changed ();
+            });
+            stroke_row.add_suffix (shape_stroke_btn);
+            shape_group.add (stroke_row);
+
+            shape_stroke_width_row = new Adw.SpinRow.with_range (0.0, 24.0, 0.5);
+            shape_stroke_width_row.title = "Stroke Width";
+            shape_stroke_width_row.digits = 1;
+            shape_stroke_width_row.notify["value"].connect (() => {
+                if (updating || current_item == null) return;
+                double old_val = current_item.stroke_width;
+                double new_val = shape_stroke_width_row.value;
+                if (Math.fabs (old_val - new_val) < 0.05) return;
+                var target = current_item;
+                push_or_run (new LambdaCommand ("Change Stroke Width",
+                    () => { target.stroke_width = new_val; },
+                    () => { target.stroke_width = old_val; }
+                ));
+                item_changed ();
+            });
+            shape_group.add (shape_stroke_width_row);
+
             shape_step_row = new Adw.SpinRow.with_range (0.0, 20.0, 1.0);
             shape_step_row.title = "Build Step";
             connect_build_step_row (shape_step_row);
@@ -662,6 +862,243 @@ namespace Belfalas.Widgets {
 
             image_build_anim_row = create_build_animation_row ();
             image_group.add (image_build_anim_row);
+        }
+
+        private void build_equation_group () {
+            equation_group = new Adw.PreferencesGroup ();
+            equation_group.title = "Equation";
+
+            equation_latex_row = new Adw.EntryRow ();
+            equation_latex_row.title = "LaTeX Source";
+            equation_latex_row.changed.connect (() => {
+                if (updating || current_item == null) return;
+                string old_val = current_item.latex_source;
+                string new_val = equation_latex_row.text;
+                if (old_val == new_val) return;
+                var target = current_item;
+                push_or_run (new LambdaCommand ("Edit Equation LaTeX",
+                    () => { target.latex_source = new_val; },
+                    () => { target.latex_source = old_val; }
+                ));
+                item_changed ();
+            });
+            var studio_btn = new Gtk.Button.with_label ("Studio…");
+            studio_btn.valign = Gtk.Align.CENTER;
+            studio_btn.clicked.connect (() => {
+                if (current_item != null) edit_equation_requested (current_item);
+            });
+            equation_latex_row.add_suffix (studio_btn);
+            equation_group.add (equation_latex_row);
+
+            var eq_col_row = new Adw.ActionRow ();
+            eq_col_row.title = "Equation Color";
+            equation_color_btn = new ColorButton (false);
+            equation_color_btn.color_changed.connect ((val) => {
+                if (updating || current_item == null) return;
+                push_or_run (new ItemColorCommand (current_item, val, false));
+                item_changed ();
+            });
+            eq_col_row.add_suffix (equation_color_btn);
+            equation_group.add (eq_col_row);
+
+            equation_size_row = new Adw.SpinRow.with_range (10.0, 120.0, 1.0);
+            equation_size_row.title = "Font Size";
+            equation_size_row.notify["value"].connect (() => {
+                if (updating || current_item == null) return;
+                int old_val = current_item.font_size;
+                int new_val = (int) equation_size_row.value;
+                if (old_val == new_val) return;
+                var target = current_item;
+                push_or_run (new LambdaCommand ("Change Equation Size",
+                    () => { target.font_size = new_val; },
+                    () => { target.font_size = old_val; }
+                ));
+                item_changed ();
+            });
+            equation_group.add (equation_size_row);
+
+            equation_step_row = new Adw.SpinRow.with_range (0.0, 20.0, 1.0);
+            equation_step_row.title = "Build Step";
+            connect_build_step_row (equation_step_row);
+            equation_group.add (equation_step_row);
+
+            equation_build_anim_row = create_build_animation_row ();
+            equation_group.add (equation_build_anim_row);
+        }
+
+        private void build_table_group () {
+            table_group = new Adw.PreferencesGroup ();
+            table_group.title = "Table";
+
+            var dim_row = new Adw.ActionRow ();
+            dim_row.title = "Dimensions";
+            table_dim_lbl = new Gtk.Label ("—") {
+                css_classes = { "caption", "dim-label", "numeric" },
+                valign = Gtk.Align.CENTER
+            };
+            dim_row.add_suffix (table_dim_lbl);
+            table_group.add (dim_row);
+
+            var data_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 6) {
+                margin_top = 4, margin_bottom = 4, margin_start = 8, margin_end = 8
+            };
+            data_box.append (new Gtk.Label ("Table Data (JSON)") {
+                css_classes = { "caption", "dim-label" },
+                xalign = 0.0f
+            });
+            table_json_view = new Gtk.TextView () {
+                monospace = true,
+                wrap_mode = Gtk.WrapMode.WORD_CHAR,
+                top_margin = 6, bottom_margin = 6, left_margin = 8, right_margin = 8
+            };
+            var tbl_scroll = new Gtk.ScrolledWindow () {
+                min_content_height = 96,
+                max_content_height = 160,
+                child = table_json_view
+            };
+            data_box.append (new Gtk.Frame (null) { child = tbl_scroll });
+
+            var apply_tbl_btn = new Gtk.Button.with_label ("Apply Table Data") {
+                halign = Gtk.Align.END
+            };
+            apply_tbl_btn.clicked.connect (() => {
+                if (updating || current_item == null) return;
+                string old_val = current_item.table_json;
+                string new_val = table_json_view.buffer.text.strip ();
+                if (old_val == new_val) return;
+                var target = current_item;
+                push_or_run (new LambdaCommand ("Update Table Data",
+                    () => { target.table_json = new_val; },
+                    () => { target.table_json = old_val; }
+                ));
+                update_table_dimensions_label (new_val);
+                item_changed ();
+            });
+            data_box.append (apply_tbl_btn);
+
+            var tbl_row = new Adw.PreferencesRow () { activatable = false };
+            tbl_row.set_child (data_box);
+            table_group.add (tbl_row);
+
+            var tc_row = new Adw.ActionRow ();
+            tc_row.title = "Text Color";
+            table_color_btn = new ColorButton (false);
+            table_color_btn.color_changed.connect ((val) => {
+                if (updating || current_item == null) return;
+                push_or_run (new ItemColorCommand (current_item, val, false));
+                item_changed ();
+            });
+            tc_row.add_suffix (table_color_btn);
+            table_group.add (tc_row);
+
+            table_size_row = new Adw.SpinRow.with_range (10.0, 64.0, 1.0);
+            table_size_row.title = "Cell Font Size";
+            table_size_row.notify["value"].connect (() => {
+                if (updating || current_item == null) return;
+                int old_val = current_item.font_size;
+                int new_val = (int) table_size_row.value;
+                if (old_val == new_val) return;
+                var target = current_item;
+                push_or_run (new LambdaCommand ("Change Table Font Size",
+                    () => { target.font_size = new_val; },
+                    () => { target.font_size = old_val; }
+                ));
+                item_changed ();
+            });
+            table_group.add (table_size_row);
+
+            table_step_row = new Adw.SpinRow.with_range (0.0, 20.0, 1.0);
+            table_step_row.title = "Build Step";
+            connect_build_step_row (table_step_row);
+            table_group.add (table_step_row);
+
+            table_build_anim_row = create_build_animation_row ();
+            table_group.add (table_build_anim_row);
+        }
+
+        private void build_chart_group () {
+            chart_group = new Adw.PreferencesGroup ();
+            chart_group.title = "Chart";
+
+            chart_type_row = new Adw.ComboRow ();
+            chart_type_row.title = "Chart Type";
+            chart_type_row.model = new Gtk.StringList ({ "Bar", "Line", "Pie", "Scatter" });
+            chart_type_row.notify["selected"].connect (() => {
+                if (updating || current_item == null) return;
+                string[] kinds = { "bar", "line", "pie", "scatter" };
+                uint sel = chart_type_row.selected;
+                if (sel < kinds.length) {
+                    update_chart_json_field ("type", kinds[(int) sel]);
+                }
+            });
+            chart_group.add (chart_type_row);
+
+            chart_title_row = new Adw.EntryRow ();
+            chart_title_row.title = "Chart Title";
+            chart_title_row.changed.connect (() => {
+                if (updating || current_item == null) return;
+                update_chart_json_field ("title", chart_title_row.text);
+            });
+            chart_group.add (chart_title_row);
+
+            var data_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 6) {
+                margin_top = 4, margin_bottom = 4, margin_start = 8, margin_end = 8
+            };
+            data_box.append (new Gtk.Label ("Chart Data (JSON)") {
+                css_classes = { "caption", "dim-label" },
+                xalign = 0.0f
+            });
+            chart_json_view = new Gtk.TextView () {
+                monospace = true,
+                wrap_mode = Gtk.WrapMode.WORD_CHAR,
+                top_margin = 6, bottom_margin = 6, left_margin = 8, right_margin = 8
+            };
+            data_box.append (new Gtk.Frame (null) {
+                child = new Gtk.ScrolledWindow () {
+                    min_content_height = 96,
+                    max_content_height = 160,
+                    child = chart_json_view
+                }
+            });
+            var apply_chart_btn = new Gtk.Button.with_label ("Apply Chart Data") {
+                halign = Gtk.Align.END
+            };
+            apply_chart_btn.clicked.connect (() => {
+                if (updating || current_item == null) return;
+                string old_val = current_item.chart_json;
+                string new_val = chart_json_view.buffer.text.strip ();
+                if (old_val == new_val) return;
+                var target = current_item;
+                push_or_run (new LambdaCommand ("Update Chart Data",
+                    () => { target.chart_json = new_val; },
+                    () => { target.chart_json = old_val; }
+                ));
+                item_changed ();
+            });
+            data_box.append (apply_chart_btn);
+
+            var ch_row = new Adw.PreferencesRow () { activatable = false };
+            ch_row.set_child (data_box);
+            chart_group.add (ch_row);
+
+            var cc_row = new Adw.ActionRow ();
+            cc_row.title = "Accent Color";
+            chart_color_btn = new ColorButton (false);
+            chart_color_btn.color_changed.connect ((val) => {
+                if (updating || current_item == null) return;
+                push_or_run (new ItemColorCommand (current_item, val, false));
+                item_changed ();
+            });
+            cc_row.add_suffix (chart_color_btn);
+            chart_group.add (cc_row);
+
+            chart_step_row = new Adw.SpinRow.with_range (0.0, 20.0, 1.0);
+            chart_step_row.title = "Build Step";
+            connect_build_step_row (chart_step_row);
+            chart_group.add (chart_step_row);
+
+            chart_build_anim_row = create_build_animation_row ();
+            chart_group.add (chart_build_anim_row);
         }
 
         private Adw.ComboRow create_build_animation_row () {
@@ -742,6 +1179,40 @@ namespace Belfalas.Widgets {
             arrange_group.add (y_row);
             arrange_group.add (w_row);
             arrange_group.add (h_row);
+
+            rotation_row = new Adw.SpinRow.with_range (0.0, 360.0, 5.0);
+            rotation_row.title = "Rotation (°)";
+            rotation_row.wrap = true;
+            rotation_row.notify["value"].connect (() => {
+                if (updating || current_item == null) return;
+                double old_val = current_item.rotation_deg;
+                double new_val = rotation_row.value;
+                if (Math.fabs (old_val - new_val) < 0.05) return;
+                var target = current_item;
+                push_or_run (new LambdaCommand ("Rotate Item",
+                    () => { target.rotation_deg = new_val; },
+                    () => { target.rotation_deg = old_val; }
+                ));
+                item_changed ();
+            });
+            arrange_group.add (rotation_row);
+
+            lock_row = new Adw.SwitchRow ();
+            lock_row.title = "Lock Position";
+            lock_row.subtitle = "Prevent dragging or resizing on canvas";
+            lock_row.notify["active"].connect (() => {
+                if (updating || current_item == null) return;
+                bool old_val = current_item.locked;
+                bool new_val = lock_row.active;
+                if (old_val == new_val) return;
+                var target = current_item;
+                push_or_run (new LambdaCommand (new_val ? "Lock Item" : "Unlock Item",
+                    () => { target.locked = new_val; },
+                    () => { target.locked = old_val; }
+                ));
+                item_changed ();
+            });
+            arrange_group.add (lock_row);
 
             var order_row = new Adw.ActionRow ();
             order_row.title = "Z-Order";
@@ -955,50 +1426,83 @@ namespace Belfalas.Widgets {
 
         private void update_visibility () {
             if (presentation == null) {
-                nav_box.visible = false;
-                slide_group.visible = false;
-                text_group.visible = false;
-                shape_group.visible = false;
-                image_group.visible = false;
-                arrange_group.visible = false;
-                web_group.visible = false;
-                beamer_group.visible = false;
+                header_bar.title_widget = header_title_lbl;
+                mode_stack.visible_child_name = "empty";
                 return;
             }
 
             if (presentation.engine == EngineKind.CANVAS) {
-                web_group.visible = false;
-                beamer_group.visible = false;
-                nav_box.visible = (current_slide != null);
-                item_tab_btn.sensitive = (current_item != null);
+                header_bar.title_widget = (current_slide != null) ? (Gtk.Widget) view_switcher : header_title_lbl;
+                mode_stack.visible_child_name = "canvas";
 
-                bool show_slide = (current_slide != null) && (current_item == null || slide_tab_btn.active);
-                bool show_item = (current_item != null) && item_tab_btn.active;
+                bool has_item = (current_item != null);
+                item_inner_stack.visible_child_name = has_item ? "props" : "empty";
 
-                slide_group.visible = show_slide;
-                text_group.visible = (show_item && current_item.item_type == CanvasItemType.TEXT);
-                shape_group.visible = (show_item && current_item.item_type == CanvasItemType.SHAPE);
-                image_group.visible = (show_item && current_item.item_type == CanvasItemType.IMAGE);
-                arrange_group.visible = show_item;
+                text_group.visible = (has_item && current_item.item_type == CanvasItemType.TEXT);
+                shape_group.visible = (has_item && current_item.item_type == CanvasItemType.SHAPE);
+                image_group.visible = (has_item && current_item.item_type == CanvasItemType.IMAGE);
+                equation_group.visible = (has_item && current_item.item_type == CanvasItemType.EQUATION);
+                table_group.visible = (has_item && current_item.item_type == CanvasItemType.TABLE);
+                chart_group.visible = (has_item && current_item.item_type == CanvasItemType.CHART);
+                arrange_group.visible = has_item;
             } else if (presentation.engine == EngineKind.WEB_MARKDOWN) {
-                nav_box.visible = false;
-                slide_group.visible = false;
-                text_group.visible = false;
-                shape_group.visible = false;
-                image_group.visible = false;
-                arrange_group.visible = false;
-                web_group.visible = true;
-                beamer_group.visible = false;
+                header_bar.title_widget = header_title_lbl;
+                mode_stack.visible_child_name = "web";
             } else {
-                nav_box.visible = false;
-                slide_group.visible = false;
-                text_group.visible = false;
-                shape_group.visible = false;
-                image_group.visible = false;
-                arrange_group.visible = false;
-                web_group.visible = false;
-                beamer_group.visible = true;
+                header_bar.title_widget = header_title_lbl;
+                mode_stack.visible_child_name = "beamer";
             }
+        }
+
+        private void update_table_dimensions_label (string json_str) {
+            if (table_dim_lbl == null) return;
+            try {
+                var parser = new Json.Parser ();
+                parser.load_from_data (json_str.length > 0 ? json_str : "{}", -1);
+                var root = parser.get_root ();
+                if (root != null && root.get_node_type () == Json.NodeType.OBJECT) {
+                    var obj = root.get_object ();
+                    uint rows = obj.has_member ("rows") ? obj.get_array_member ("rows").get_length () : 0;
+                    uint cols = obj.has_member ("headers") ? obj.get_array_member ("headers").get_length () : 0;
+                    table_dim_lbl.label = "%u × %u".printf (rows, cols);
+                    return;
+                }
+            } catch (GLib.Error e) {}
+            table_dim_lbl.label = "Custom";
+        }
+
+        private void update_chart_json_field (string key, string val) {
+            if (current_item == null) return;
+            string old_json = current_item.chart_json;
+            string new_json = old_json;
+            try {
+                var parser = new Json.Parser ();
+                parser.load_from_data (old_json.strip ().length > 0 ? old_json : "{}", -1);
+                var root = parser.get_root ();
+                Json.Object obj;
+                if (root != null && root.get_node_type () == Json.NodeType.OBJECT) {
+                    obj = root.get_object ();
+                } else {
+                    obj = new Json.Object ();
+                    root = new Json.Node (Json.NodeType.OBJECT);
+                    root.set_object (obj);
+                }
+                obj.set_string_member (key, val);
+                var gen = new Json.Generator ();
+                gen.pretty = true;
+                gen.set_root (root);
+                new_json = gen.to_data (null);
+            } catch (GLib.Error e) {
+                return;
+            }
+            if (old_json == new_json) return;
+            var target = current_item;
+            push_or_run (new LambdaCommand ("Update Chart " + key,
+                () => { target.chart_json = new_json; },
+                () => { target.chart_json = old_json; }
+            ));
+            chart_json_view.buffer.text = new_json;
+            item_changed ();
         }
 
         private void sync_from_model () {
@@ -1032,6 +1536,24 @@ namespace Belfalas.Widgets {
                     }
                     transition_duration_row.value = current_slide.transition_duration_ms;
                     canvas_theme_row.selected = theme_index_for_id (presentation.theme_id);
+
+                    // Sync Master list & selection
+                    var master_names = new Gtk.StringList ({ "None" });
+                    uint sel_m = 0;
+                    for (int i = 0; i < presentation.masters.size; i++) {
+                        var m = presentation.masters[i];
+                        master_names.append (m.name);
+                        if (m.id == current_slide.master_id) {
+                            sel_m = (uint) (i + 1);
+                        }
+                    }
+                    master_select_row.model = master_names;
+                    master_select_row.selected = sel_m;
+                    var bound_master = presentation.find_master_by_id (current_slide.master_id);
+                    master_footer_row.sensitive = (bound_master != null);
+                    master_num_row.sensitive = (bound_master != null);
+                    master_footer_row.text = (bound_master != null) ? bound_master.footer_text : "";
+                    master_num_row.active = (bound_master != null) ? bound_master.show_slide_number : false;
                 }
 
                 if (current_item != null) {
@@ -1039,6 +1561,8 @@ namespace Belfalas.Widgets {
                     y_row.value = current_item.y;
                     w_row.value = current_item.width;
                     h_row.value = current_item.height;
+                    rotation_row.value = current_item.rotation_deg;
+                    lock_row.active = current_item.locked;
 
                     if (current_item.item_type == CanvasItemType.TEXT) {
                         uint f_idx = Gtk.INVALID_LIST_POSITION;
@@ -1068,6 +1592,8 @@ namespace Belfalas.Widgets {
                         update_wcag_badge ();
                     } else if (current_item.item_type == CanvasItemType.SHAPE) {
                         shape_fill_btn.color_value = current_item.background_color;
+                        shape_stroke_btn.color_value = current_item.stroke_color.length > 0 ? current_item.stroke_color : "#000000";
+                        shape_stroke_width_row.value = current_item.stroke_width;
                         shape_radius_row.value = current_item.border_radius;
                         shape_step_row.value = current_item.build_step;
                         sync_build_animation_row (shape_build_anim_row, current_item.build_animation);
@@ -1076,6 +1602,38 @@ namespace Belfalas.Widgets {
                         image_radius_row.value = current_item.border_radius;
                         image_step_row.value = current_item.build_step;
                         sync_build_animation_row (image_build_anim_row, current_item.build_animation);
+                    } else if (current_item.item_type == CanvasItemType.EQUATION) {
+                        equation_latex_row.text = current_item.latex_source;
+                        equation_color_btn.color_value = current_item.color;
+                        equation_size_row.value = current_item.font_size;
+                        equation_step_row.value = current_item.build_step;
+                        sync_build_animation_row (equation_build_anim_row, current_item.build_animation);
+                    } else if (current_item.item_type == CanvasItemType.TABLE) {
+                        table_json_view.buffer.text = current_item.table_json;
+                        update_table_dimensions_label (current_item.table_json);
+                        table_color_btn.color_value = current_item.color;
+                        table_size_row.value = current_item.font_size;
+                        table_step_row.value = current_item.build_step;
+                        sync_build_animation_row (table_build_anim_row, current_item.build_animation);
+                    } else if (current_item.item_type == CanvasItemType.CHART) {
+                        chart_json_view.buffer.text = current_item.chart_json;
+                        chart_color_btn.color_value = current_item.color;
+                        chart_step_row.value = current_item.build_step;
+                        sync_build_animation_row (chart_build_anim_row, current_item.build_animation);
+                        try {
+                            var parser = new Json.Parser ();
+                            parser.load_from_data (current_item.chart_json.length > 0 ? current_item.chart_json : "{}", -1);
+                            var root = parser.get_root ();
+                            if (root != null && root.get_node_type () == Json.NodeType.OBJECT) {
+                                var obj = root.get_object ();
+                                string ctype = obj.has_member ("type") ? (obj.get_string_member ("type") ?? "bar").down () : "bar";
+                                chart_type_row.selected = (ctype == "line") ? 1u : ((ctype == "pie") ? 2u : ((ctype == "scatter") ? 3u : 0u));
+                                chart_title_row.text = obj.has_member ("title") ? (obj.get_string_member ("title") ?? "") : "";
+                            }
+                        } catch (GLib.Error e) {
+                            chart_type_row.selected = 0;
+                            chart_title_row.text = "";
+                        }
                     }
                 }
             } else if (presentation.engine == EngineKind.WEB_MARKDOWN && presentation.web_deck != null) {

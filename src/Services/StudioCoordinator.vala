@@ -9,6 +9,30 @@ using Belfalas.Widgets;
 
 namespace Belfalas.Services {
 
+    public class InkPoint : GLib.Object {
+        public double nx { get; set; }
+        public double ny { get; set; }
+
+        public InkPoint (double nx, double ny) {
+            this.nx = nx;
+            this.ny = ny;
+        }
+    }
+
+    public class InkStroke : GLib.Object {
+        public string color_hex { get; set; default = "#E01B24"; }
+        public double width { get; set; default = 3.5; }
+        public bool is_highlighter { get; set; default = false; }
+        public Gee.ArrayList<InkPoint> points { get; private set; }
+
+        public InkStroke (string color_hex = "#E01B24", double width = 3.5, bool is_highlighter = false) {
+            this.color_hex = color_hex;
+            this.width = width;
+            this.is_highlighter = is_highlighter;
+            this.points = new Gee.ArrayList<InkPoint> ();
+        }
+    }
+
     public class StudioCoordinator : GLib.Object {
         private unowned Window win;
         private CanvasView? canvas_view = null;
@@ -17,12 +41,82 @@ namespace Belfalas.Services {
         private ClipboardService clipboard;
         private Gtk.Box? canvas_wrapper = null;
 
+        public SlideTextureCache texture_cache { get; private set; }
+        private Gee.HashMap<int, Gee.ArrayList<InkStroke>> slide_ink_strokes = new Gee.HashMap<int, Gee.ArrayList<InkStroke>> ();
+        private uint prerender_idle_id = 0;
+
+        public signal void ink_changed (int slide_index);
+
         public StudioCoordinator (Window win) {
             this.win = win;
             this.clipboard = new ClipboardService ();
+            this.texture_cache = new SlideTextureCache ();
 
             setup_actions ();
             connect_signals ();
+        }
+
+        public void add_ink_stroke (int slide_index, InkStroke stroke) {
+            var list = slide_ink_strokes.get (slide_index);
+            if (list == null) {
+                list = new Gee.ArrayList<InkStroke> ();
+                slide_ink_strokes[slide_index] = list;
+            }
+            list.add (stroke);
+            ink_changed (slide_index);
+        }
+
+        public void undo_ink_stroke (int slide_index) {
+            var list = slide_ink_strokes.get (slide_index);
+            if (list == null || list.size == 0) return;
+            list.remove_at (list.size - 1);
+            ink_changed (slide_index);
+        }
+
+        public void clear_ink_strokes (int slide_index) {
+            var list = slide_ink_strokes.get (slide_index);
+            if (list == null || list.size == 0) return;
+            list.clear ();
+            ink_changed (slide_index);
+        }
+
+        public Gee.ArrayList<InkStroke> get_ink_strokes (int slide_index) {
+            var list = slide_ink_strokes.get (slide_index);
+            if (list == null) {
+                return new Gee.ArrayList<InkStroke> ();
+            }
+            return list;
+        }
+
+        private void cancel_prerender () {
+            if (prerender_idle_id != 0) {
+                GLib.Source.remove (prerender_idle_id);
+                prerender_idle_id = 0;
+            }
+        }
+
+        private void schedule_next_slide_prerender (
+            Presentation pres,
+            int next_slide_idx,
+            int aud_w,
+            int aud_h,
+            Gtk.Widget? widget_for_renderer
+        ) {
+            cancel_prerender ();
+            if (pres.engine != EngineKind.CANVAS) return;
+            if (next_slide_idx < 0 || next_slide_idx >= pres.slides.size) return;
+
+            prerender_idle_id = GLib.Idle.add (() => {
+                prerender_idle_id = 0;
+                if (next_slide_idx >= 0 && next_slide_idx < pres.slides.size) {
+                    var ns = pres.slides[next_slide_idx];
+                    var nsteps = ns.get_distinct_build_steps ();
+                    int nmax = (nsteps.size > 0) ? nsteps[0] : int.MAX;
+                    texture_cache.get_or_render (pres, ns, aud_w, aud_h, nmax, widget_for_renderer);
+                    texture_cache.get_or_render (pres, ns, 480, 270, nmax, widget_for_renderer);
+                }
+                return GLib.Source.REMOVE;
+            });
         }
 
         private CanvasView ensure_canvas_view () {
@@ -35,6 +129,9 @@ namespace Belfalas.Services {
                 win.set_selected_item (item);
             });
             canvas_view.slide_modified.connect (() => {
+                if (canvas_view.slide != null) {
+                    texture_cache.invalidate_slide (canvas_view.slide.id);
+                }
                 win.mark_dirty ();
             });
 
@@ -48,19 +145,49 @@ namespace Belfalas.Services {
             bar.margin_bottom = 4;
             bar.halign = Gtk.Align.CENTER;
 
-            var txt_btn = new Gtk.Button.with_label ("Insert Text");
+            var txt_btn = new Gtk.Button.with_label ("Text");
             txt_btn.icon_name = "insert-text-symbolic";
             txt_btn.action_name = "win.insert-text";
 
-            var shape_btn = new Gtk.Button.with_label ("Insert Shape");
+            var shape_btn = new Gtk.Button.with_label ("Shape");
             shape_btn.action_name = "win.insert-shape";
 
-            var img_btn = new Gtk.Button.with_label ("Insert Image");
+            var img_btn = new Gtk.Button.with_label ("Image");
             img_btn.action_name = "win.insert-image";
+
+            var eq_btn = new Gtk.Button.with_label ("Equation");
+            eq_btn.tooltip_text = "Open Math & Chemistry Studio";
+            eq_btn.action_name = "win.math-studio";
+
+            var tbl_btn = new Gtk.Button.with_label ("Table");
+            tbl_btn.action_name = "win.insert-table";
+
+            var chart_btn = new Gtk.Button.with_label ("Chart");
+            chart_btn.action_name = "win.insert-chart";
+
+            var mermaid_btn = new Gtk.Button.with_label ("Diagram");
+            mermaid_btn.tooltip_text = "Open Mermaid Diagram Studio";
+            mermaid_btn.action_name = "win.mermaid-studio";
+
+            var grid_btn = new Gtk.ToggleButton ();
+            grid_btn.icon_name = "view-grid-symbolic";
+            grid_btn.tooltip_text = "Toggle Alignment Grid";
+            grid_btn.active = Settings.get_default ().grid_enabled;
+            grid_btn.toggled.connect (() => {
+                Settings.get_default ().grid_enabled = grid_btn.active;
+                if (canvas_view != null) canvas_view.queue_draw ();
+            });
 
             bar.append (txt_btn);
             bar.append (shape_btn);
             bar.append (img_btn);
+            bar.append (new Gtk.Separator (Gtk.Orientation.VERTICAL));
+            bar.append (eq_btn);
+            bar.append (tbl_btn);
+            bar.append (chart_btn);
+            bar.append (mermaid_btn);
+            bar.append (new Gtk.Separator (Gtk.Orientation.VERTICAL));
+            bar.append (grid_btn);
 
             var key_ctrl = new Gtk.EventControllerKey ();
             key_ctrl.key_pressed.connect ((keyval, keycode, state) => {
@@ -69,6 +196,7 @@ namespace Belfalas.Services {
                     return false;
                 }
                 bool ctrl = (state & Gdk.ModifierType.CONTROL_MASK) != 0;
+                bool shift = (state & Gdk.ModifierType.SHIFT_MASK) != 0;
                 if (keyval == Gdk.Key.Delete || keyval == Gdk.Key.BackSpace) {
                     win.activate_action ("delete-item", null);
                     return true;
@@ -77,6 +205,21 @@ namespace Belfalas.Services {
                     return true;
                 } else if (ctrl && (keyval == Gdk.Key.v || keyval == Gdk.Key.V)) {
                     win.activate_action ("paste-item", null);
+                    return true;
+                } else if (ctrl && shift && (keyval == Gdk.Key.g || keyval == Gdk.Key.G)) {
+                    win.activate_action ("ungroup-items", null);
+                    return true;
+                } else if (ctrl && (keyval == Gdk.Key.g || keyval == Gdk.Key.G)) {
+                    win.activate_action ("group-items", null);
+                    return true;
+                } else if (ctrl && (keyval == Gdk.Key.l || keyval == Gdk.Key.L)) {
+                    win.activate_action ("lock-item", null);
+                    return true;
+                } else if (ctrl && keyval == Gdk.Key.bracketright) {
+                    win.activate_action ("bring-forward", null);
+                    return true;
+                } else if (ctrl && keyval == Gdk.Key.bracketleft) {
+                    win.activate_action ("send-backward", null);
                     return true;
                 }
                 return false;
@@ -120,6 +263,67 @@ namespace Belfalas.Services {
             insert_image.activate.connect (() => prompt_insert_image (null));
             win.add_action (insert_image);
 
+            var insert_equation = new GLib.SimpleAction ("insert-equation", null);
+            insert_equation.activate.connect (() => insert_canvas_item (CanvasItemType.EQUATION));
+            win.add_action (insert_equation);
+
+            var insert_table = new GLib.SimpleAction ("insert-table", null);
+            insert_table.activate.connect (() => insert_canvas_item (CanvasItemType.TABLE));
+            win.add_action (insert_table);
+
+            var insert_chart = new GLib.SimpleAction ("insert-chart", null);
+            insert_chart.activate.connect (() => insert_canvas_item (CanvasItemType.CHART));
+            win.add_action (insert_chart);
+
+            var group_act = new GLib.SimpleAction ("group-items", null);
+            group_act.activate.connect (() => {
+                if (canvas_view != null) canvas_view.group_selected ();
+            });
+            win.add_action (group_act);
+
+            var ungroup_act = new GLib.SimpleAction ("ungroup-items", null);
+            ungroup_act.activate.connect (() => {
+                if (canvas_view != null) canvas_view.ungroup_selected ();
+            });
+            win.add_action (ungroup_act);
+
+            var lock_act = new GLib.SimpleAction ("lock-item", null);
+            lock_act.activate.connect (() => {
+                if (canvas_view != null && canvas_view.selected_item != null) {
+                    canvas_view.set_selected_locked (!canvas_view.selected_item.locked);
+                }
+            });
+            win.add_action (lock_act);
+
+            var fwd_act = new GLib.SimpleAction ("bring-forward", null);
+            fwd_act.activate.connect (() => {
+                if (canvas_view != null) canvas_view.bring_forward ();
+            });
+            win.add_action (fwd_act);
+
+            var back_act = new GLib.SimpleAction ("send-backward", null);
+            back_act.activate.connect (() => {
+                if (canvas_view != null) canvas_view.send_backward ();
+            });
+            win.add_action (back_act);
+
+            var toggle_grid = new GLib.SimpleAction ("toggle-grid", null);
+            toggle_grid.activate.connect (() => {
+                var s = Settings.get_default ();
+                s.grid_enabled = !s.grid_enabled;
+                if (canvas_view != null) canvas_view.queue_draw ();
+                win.show_toast (s.grid_enabled ? "Alignment grid shown" : "Alignment grid hidden");
+            });
+            win.add_action (toggle_grid);
+
+            var toggle_snap = new GLib.SimpleAction ("toggle-snap", null);
+            toggle_snap.activate.connect (() => {
+                var s = Settings.get_default ();
+                s.snap_to_grid = !s.snap_to_grid;
+                win.show_toast (s.snap_to_grid ? "Snap to grid enabled" : "Snap to grid disabled");
+            });
+            win.add_action (toggle_snap);
+
             var del_act = new GLib.SimpleAction ("delete-item", null);
             del_act.activate.connect (() => {
                 if (canvas_view != null) canvas_view.delete_selected_item ();
@@ -142,6 +346,7 @@ namespace Belfalas.Services {
                 var slide = pres.slides[pres.current_slide_index];
                 clipboard.paste_into_slide.begin (slide, pres.assets, win.history, (obj, res) => {
                     if (clipboard.paste_into_slide.end (res) && canvas_view != null) {
+                        texture_cache.invalidate_slide (slide.id);
                         canvas_view.refresh ();
                     }
                 });
@@ -150,7 +355,15 @@ namespace Belfalas.Services {
         }
 
         private void connect_signals () {
+            win.history.changed.connect (() => {
+                if (canvas_view != null && canvas_view.slide != null) {
+                    texture_cache.invalidate_slide (canvas_view.slide.id);
+                }
+            });
+
             win.presentation_loaded.connect ((pres) => {
+                texture_cache.clear ();
+                slide_ink_strokes.clear ();
                 if (pres.engine == EngineKind.CANVAS) {
                     ensure_canvas_view ().set_presentation_slide (pres, pres.current_slide_index);
                 } else if (pres.engine == EngineKind.WEB_MARKDOWN) {
@@ -208,6 +421,37 @@ namespace Belfalas.Services {
             });
         }
 
+        public CanvasView? get_canvas_view () {
+            return canvas_view;
+        }
+
+        public WebStudioView? get_web_view () {
+            return web_view;
+        }
+
+        public BeamerStudioView? get_beamer_view () {
+            return beamer_view;
+        }
+
+        public void refresh_canvas () {
+            if (canvas_view != null && canvas_view.slide != null) {
+                texture_cache.invalidate_slide (canvas_view.slide.id);
+                canvas_view.refresh ();
+            }
+        }
+
+        public void insert_custom_canvas_item (CanvasItemModel item) {
+            var pres = win.presentation;
+            if (pres == null || pres.engine != EngineKind.CANVAS) return;
+            if (pres.current_slide_index < 0 || pres.current_slide_index >= pres.slides.size) return;
+            var slide = pres.slides[pres.current_slide_index];
+            var cv = ensure_canvas_view ();
+            win.history.push_and_execute (new AddItemCommand (slide, item));
+            texture_cache.invalidate_slide (slide.id);
+            cv.refresh ();
+            cv.select_item (item);
+        }
+
         private void insert_canvas_item (CanvasItemType item_type) {
             var pres = win.presentation;
             if (pres == null || pres.engine != EngineKind.CANVAS) return;
@@ -229,10 +473,36 @@ namespace Belfalas.Services {
             } else if (item_type == CanvasItemType.SHAPE) {
                 item.background_color = theme.accent;
                 item.border_radius = 12;
+            } else if (item_type == CanvasItemType.EQUATION) {
+                item.latex_source = "E = mc^2";
+                item.text = "E = mc^2";
+                item.font_size = 34;
+                item.color = theme.fg;
+                item.background_color = theme.surface;
+                item.border_radius = 12;
+                item.width = 560.0;
+                item.height = 180.0;
+            } else if (item_type == CanvasItemType.TABLE) {
+                item.table_json = "[[\"Column A\",\"Column B\",\"Column C\"],[\"Sample 1\",\"12.4\",\"Baseline\"],[\"Sample 2\",\"24.8\",\"Treatment\"]]";
+                item.color = theme.fg;
+                item.background_color = theme.surface;
+                item.width = 860.0;
+                item.height = 340.0;
+                item.x = 340.0;
+                item.y = 420.0;
+            } else if (item_type == CanvasItemType.CHART) {
+                item.chart_json = "{\"kind\":\"bar\",\"title\":\"Experimental Results\",\"labels\":[\"Ctrl\",\"T1\",\"T2\",\"T3\"],\"series\":[{\"name\":\"Mean\",\"values\":[12.4,18.2,24.8,21.5],\"errors\":[1.2,1.6,2.1,1.5]}]}";
+                item.color = theme.fg;
+                item.background_color = theme.surface;
+                item.width = 920.0;
+                item.height = 480.0;
+                item.x = 340.0;
+                item.y = 360.0;
             }
 
             var cv = ensure_canvas_view ();
             win.history.push_and_execute (new AddItemCommand (slide, item));
+            texture_cache.invalidate_slide (slide.id);
             cv.refresh ();
             cv.select_item (item);
         }
@@ -273,6 +543,9 @@ namespace Belfalas.Services {
                     if (replace_target != null) {
                         replace_target.asset_id = asset.id;
                         win.mark_dirty ();
+                        if (pres.current_slide_index >= 0 && pres.current_slide_index < pres.slides.size) {
+                            texture_cache.invalidate_slide (pres.slides[pres.current_slide_index].id);
+                        }
                         if (canvas_view != null) canvas_view.refresh ();
                     } else if (pres.current_slide_index >= 0 && pres.current_slide_index < pres.slides.size) {
                         var slide = pres.slides[pres.current_slide_index];
@@ -284,6 +557,7 @@ namespace Belfalas.Services {
                         item.asset_id = asset.id;
                         var cv = ensure_canvas_view ();
                         win.history.push_and_execute (new AddItemCommand (slide, item));
+                        texture_cache.invalidate_slide (slide.id);
                         cv.refresh ();
                         cv.select_item (item);
                     }
@@ -310,6 +584,14 @@ namespace Belfalas.Services {
             f_pdf.name = "PDF Document (*.pdf)";
             f_pdf.add_pattern ("*.pdf");
 
+            var f_handout = new Gtk.FileFilter ();
+            f_handout.name = "PDF Handouts (Multi-up *.pdf)";
+            f_handout.add_pattern ("*.pdf");
+
+            var f_notes = new Gtk.FileFilter ();
+            f_notes.name = "PDF Speaker Notes (*.pdf)";
+            f_notes.add_pattern ("*.pdf");
+
             var f_html = new Gtk.FileFilter ();
             f_html.name = "HTML5 Presentation (*.html)";
             f_html.add_pattern ("*.html");
@@ -320,8 +602,12 @@ namespace Belfalas.Services {
             f_tex.add_pattern ("*.tex");
 
             var f_png = new Gtk.FileFilter ();
-            f_png.name = "PNG Slide Images (*.png)";
+            f_png.name = "PNG Slide Deck (*.png)";
             f_png.add_pattern ("*.png");
+
+            var f_svg = new Gtk.FileFilter ();
+            f_svg.name = "SVG Vector Slides (*.svg)";
+            f_svg.add_pattern ("*.svg");
 
             var f_odp = new Gtk.FileFilter ();
             f_odp.name = "OpenDocument Presentation (*.odp)";
@@ -343,6 +629,7 @@ namespace Belfalas.Services {
             if (pres.engine == EngineKind.WEB_MARKDOWN) {
                 filters.append (f_html);
                 filters.append (f_pdf);
+                filters.append (f_notes);
                 dialog.default_filter = f_html;
             } else if (pres.engine == EngineKind.LATEX_BEAMER) {
                 filters.append (f_pdf);
@@ -350,7 +637,11 @@ namespace Belfalas.Services {
                 dialog.default_filter = f_pdf;
             } else {
                 filters.append (f_pdf);
+                filters.append (f_handout);
+                filters.append (f_notes);
+                filters.append (f_html);
                 filters.append (f_png);
+                filters.append (f_svg);
                 dialog.default_filter = f_pdf;
             }
             filters.append (f_odp);
@@ -372,12 +663,13 @@ namespace Belfalas.Services {
                         lower.has_suffix (".pptx") || lower.has_suffix (".ppt") ||
                         lower.has_suffix (".key") || lower.has_suffix (".html") ||
                         lower.has_suffix (".htm") || lower.has_suffix (".tex") ||
-                        lower.has_suffix (".png");
+                        lower.has_suffix (".png") || lower.has_suffix (".svg");
                     if (!has_known_ext && active != null) {
                         string ext = ".pdf";
                         if (active == f_html) ext = ".html";
                         else if (active == f_tex) ext = ".tex";
                         else if (active == f_png) ext = ".png";
+                        else if (active == f_svg) ext = ".svg";
                         else if (active == f_odp) ext = ".odp";
                         else if (active == f_pptx) ext = ".pptx";
                         else if (active == f_ppt) ext = ".ppt";
@@ -406,11 +698,28 @@ namespace Belfalas.Services {
                             win.show_toast ("PNG slide export is only supported for Visual Canvas decks");
                             return;
                         }
-                        export_canvas_pngs (pres, file);
-                        win.show_toast ("Exported %d PNG slide(s)".printf (pres.slides.size));
+                        string fstem = base_name;
+                        int dot = fstem.last_index_of_char ('.');
+                        if (dot > 0) fstem = fstem.substring (0, dot);
+                        var parent = file.get_parent () ?? GLib.File.new_for_path (Environment.get_home_dir ());
+                        var out_dir = parent.get_child (fstem + "-png");
+                        ExportService.export_png_deck (pres, out_dir, Settings.get_default ().export_png_dpi);
+                        win.show_toast ("Exported %d PNG slide(s) to %s/".printf (pres.slides.size, out_dir.get_basename () ?? "png"));
+                    } else if (lower.has_suffix (".svg")) {
+                        if (pres.engine != EngineKind.CANVAS) {
+                            win.show_toast ("SVG slide export is only supported for Visual Canvas decks");
+                            return;
+                        }
+                        string fstem = base_name;
+                        int dot = fstem.last_index_of_char ('.');
+                        if (dot > 0) fstem = fstem.substring (0, dot);
+                        var parent = file.get_parent () ?? GLib.File.new_for_path (Environment.get_home_dir ());
+                        var out_dir = parent.get_child (fstem + "-svg");
+                        ExportService.export_svg_deck (pres, out_dir);
+                        win.show_toast ("Exported %d SVG slide(s) to %s/".printf (pres.slides.size, out_dir.get_basename () ?? "svg"));
                     } else if (lower.has_suffix (".html") || lower.has_suffix (".htm")) {
-                        if (pres.engine != EngineKind.WEB_MARKDOWN) {
-                            win.show_toast ("HTML5 export is only supported for Markdown & CSS decks");
+                        if (pres.engine == EngineKind.LATEX_BEAMER) {
+                            win.show_toast ("HTML5 export is supported for Canvas and Markdown decks");
                             return;
                         }
                         ExportService.export_web_html (pres, file);
@@ -424,13 +733,25 @@ namespace Belfalas.Services {
                         win.show_toast ("Exported LaTeX source");
                     } else if (lower.has_suffix (".pdf")) {
                         if (pres.engine == EngineKind.CANVAS) {
-                            ExportService.export_canvas_pdf (pres, file);
-                            win.show_toast ("Exported PDF");
+                            if (active == f_handout) {
+                                int nup = Settings.get_default ().handout_slides_per_page;
+                                var hmode = (nup == 2) ? PdfExportMode.HANDOUT_2_UP
+                                    : (nup == 6 ? PdfExportMode.HANDOUT_6_UP : PdfExportMode.HANDOUT_4_UP);
+                                ExportService.export_handout_pdf (pres, file, hmode);
+                                win.show_toast ("Exported %d-up PDF handout".printf (nup));
+                            } else if (active == f_notes) {
+                                ExportService.export_canvas_pdf (pres, file, PdfExportMode.NOTES_PAGES);
+                                win.show_toast ("Exported PDF with speaker notes");
+                            } else {
+                                ExportService.export_canvas_pdf (pres, file, PdfExportMode.SLIDES);
+                                win.show_toast ("Exported PDF");
+                            }
                         } else if (pres.engine == EngineKind.WEB_MARKDOWN) {
-                            ExportService.export_web_pdf.begin (pres, file, win, (o, r) => {
+                            bool include_notes = (active == f_notes);
+                            ExportService.export_web_pdf.begin (pres, file, win, include_notes, (o, r) => {
                                 try {
                                     ExportService.export_web_pdf.end (r);
-                                    win.show_toast ("Exported PDF");
+                                    win.show_toast (include_notes ? "Exported PDF with speaker notes" : "Exported PDF");
                                 } catch (GLib.Error e) {
                                     win.show_toast ("Export failed: " + e.message);
                                 }
@@ -479,6 +800,7 @@ namespace Belfalas.Services {
             var app = win.application as Gtk.Application;
             if (app == null) return;
             presenting_active = true;
+            slide_ink_strokes.clear ();
 
             var display = Gdk.Display.get_default ();
             GLib.ListModel? monitors = (display != null) ? display.get_monitors () : null;
@@ -502,9 +824,14 @@ namespace Belfalas.Services {
             var audience = new AudienceWindow (app, external_mon);
             var presenter = new PresenterWindow (app);
             presenter.set_can_swap_displays (n_monitors > 1);
+            audience.set_slide_aspect (pres.aspect_ratio.to_double ());
+            presenter.set_slide_aspect (pres.aspect_ratio.to_double ());
 
             int slide_idx = 0;
             int step_idx = 0;
+            SlideModel? prev_rendered_slide = null;
+            int prev_rendered_max_step = int.MAX;
+            InkStroke? live_ink_stroke = null;
 
             WebPreviewView? aud_web = null;
             BeamerPreviewView? aud_beamer = null;
@@ -530,18 +857,25 @@ namespace Belfalas.Services {
                     : pres.current_slide_index.clamp (0, int.max (0, aud_beamer.page_count - 1));
             }
 
+            void sync_ink_views () {
+                var list = get_ink_strokes (slide_idx);
+                audience.set_ink_strokes (list, live_ink_stroke);
+                presenter.set_ink_strokes (list, live_ink_stroke);
+            }
+
             void render_current () {
+                live_ink_stroke = null;
                 if (pres.engine == EngineKind.CANVAS && pres.slides.size > 0) {
                     var slide = pres.slides[slide_idx];
                     var steps = slide.get_distinct_build_steps ();
                     int max_step = (step_idx < steps.size) ? steps[step_idx] : int.MAX;
-                    var tex = CanvasRenderer.render_to_texture (
+                    var tex = texture_cache.get_or_render (
+                        pres,
                         slide,
-                        pres.assets,
                         aud_w * aud_scale,
                         aud_h * aud_scale,
                         max_step,
-                        pres.aspect_ratio
+                        audience
                     );
                     var slide_transition = slide.transition;
                     int transition_dur = slide.transition_duration_ms;
@@ -560,21 +894,32 @@ namespace Belfalas.Services {
                         }
                     }
 
+                    audience.set_magic_move_context (pres, prev_rendered_slide, slide, prev_rendered_max_step, max_step);
                     audience.set_slide_paintable (tex, slide_transition, transition_dur, build_anim, build_dur);
+                    prev_rendered_slide = slide;
+                    prev_rendered_max_step = max_step;
 
                     if (presenter != null) {
                         Gdk.Texture? next_tex = null;
                         if (step_idx + 1 < steps.size) {
-                            next_tex = CanvasRenderer.render_to_texture (slide, pres.assets, 480, 270, steps[step_idx + 1], pres.aspect_ratio);
+                            next_tex = texture_cache.get_or_render (pres, slide, 480, 270, steps[step_idx + 1], presenter);
                         } else if (slide_idx + 1 < pres.slides.size) {
                             var ns = pres.slides[slide_idx + 1];
                             var nsteps = ns.get_distinct_build_steps ();
                             int nmax = (nsteps.size > 0) ? nsteps[0] : int.MAX;
-                            next_tex = CanvasRenderer.render_to_texture (ns, pres.assets, 480, 270, nmax, pres.aspect_ratio);
+                            next_tex = texture_cache.get_or_render (pres, ns, 480, 270, nmax, presenter);
                         }
                         presenter.set_previews (tex, next_tex);
                         presenter.set_slide_info (slide_idx, pres.slides.size, slide.notes);
                     }
+
+                    schedule_next_slide_prerender (
+                        pres,
+                        slide_idx + 1,
+                        aud_w * aud_scale,
+                        aud_h * aud_scale,
+                        audience
+                    );
                 } else if (pres.engine == EngineKind.WEB_MARKDOWN && aud_web != null && web_slides != null) {
                     aud_web.show_slide (slide_idx);
                     string note = (slide_idx >= 0 && slide_idx < web_slides.size)
@@ -595,6 +940,7 @@ namespace Belfalas.Services {
                         presenter.set_slide_info (slide_idx, aud_beamer.page_count, note);
                     }
                 }
+                sync_ink_views ();
             }
 
             void go_next () {
@@ -677,6 +1023,11 @@ namespace Belfalas.Services {
             ulong pres_black_id = 0;
             ulong pres_white_id = 0;
             ulong pres_laser_id = 0;
+            ulong pres_ink_start_id = 0;
+            ulong pres_ink_upd_id = 0;
+            ulong pres_ink_fin_id = 0;
+            ulong pres_ink_undo_id = 0;
+            ulong pres_ink_clear_id = 0;
             ulong pres_exit_id = 0;
             ulong pres_close_id = 0;
             ulong pres_swap_id = 0;
@@ -685,6 +1036,7 @@ namespace Belfalas.Services {
                 if (closed) return;
                 closed = true;
                 presenting_active = false;
+                cancel_prerender ();
 
                 if (win.get_visible () && win.get_surface () != null) {
                     win.select_slide (slide_idx);
@@ -705,6 +1057,11 @@ namespace Belfalas.Services {
                 if (pres_black_id != 0) presenter.disconnect (pres_black_id);
                 if (pres_white_id != 0) presenter.disconnect (pres_white_id);
                 if (pres_laser_id != 0) presenter.disconnect (pres_laser_id);
+                if (pres_ink_start_id != 0) presenter.disconnect (pres_ink_start_id);
+                if (pres_ink_upd_id != 0) presenter.disconnect (pres_ink_upd_id);
+                if (pres_ink_fin_id != 0) presenter.disconnect (pres_ink_fin_id);
+                if (pres_ink_undo_id != 0) presenter.disconnect (pres_ink_undo_id);
+                if (pres_ink_clear_id != 0) presenter.disconnect (pres_ink_clear_id);
                 if (pres_exit_id != 0) presenter.disconnect (pres_exit_id);
                 if (pres_close_id != 0) presenter.disconnect (pres_close_id);
                 if (pres_swap_id != 0) presenter.disconnect (pres_swap_id);
@@ -736,6 +1093,31 @@ namespace Belfalas.Services {
             pres_black_id = presenter.blackout_toggled.connect (() => audience.toggle_blank_mode (ScreenBlankMode.BLACKOUT));
             pres_white_id = presenter.whiteout_toggled.connect (() => audience.toggle_blank_mode (ScreenBlankMode.WHITEOUT));
             pres_laser_id = presenter.laser_moved.connect ((nx, ny, vis) => audience.set_laser_position (nx, ny, vis));
+
+            pres_ink_start_id = presenter.ink_stroke_started.connect ((stroke) => {
+                live_ink_stroke = stroke;
+                sync_ink_views ();
+            });
+            pres_ink_upd_id = presenter.ink_stroke_updated.connect ((stroke) => {
+                live_ink_stroke = stroke;
+                sync_ink_views ();
+            });
+            pres_ink_fin_id = presenter.ink_stroke_finished.connect ((stroke) => {
+                live_ink_stroke = null;
+                if (stroke.points.size > 0) {
+                    add_ink_stroke (slide_idx, stroke);
+                }
+                sync_ink_views ();
+            });
+            pres_ink_undo_id = presenter.ink_undo_requested.connect (() => {
+                undo_ink_stroke (slide_idx);
+                sync_ink_views ();
+            });
+            pres_ink_clear_id = presenter.ink_clear_requested.connect (() => {
+                clear_ink_strokes (slide_idx);
+                sync_ink_views ();
+            });
+
             aud_laser_id = audience.laser_toggled.connect ((act) => presenter.sync_laser_toggle (act));
             aud_blank_id = audience.blank_mode_changed.connect ((mode) => presenter.sync_blank_mode (mode));
             pres_exit_id = presenter.exit_requested.connect (() => stop_all ());

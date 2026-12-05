@@ -18,6 +18,8 @@ namespace Belfalas.Engines.Beamer {
 
         private GtkSource.Buffer tex_buffer;
         private GtkSource.View tex_view;
+        private GtkSource.SearchSettings? tex_search_settings = null;
+        private GtkSource.SearchContext? tex_search_ctx = null;
         private Gtk.ScrolledWindow diag_scroller;
         private Gtk.ListBox diag_list;
         private Gtk.ScrolledWindow log_scroller;
@@ -404,6 +406,79 @@ namespace Belfalas.Engines.Beamer {
             tex_buffer.place_cursor (iter);
             tex_view.scroll_to_iter (iter, 0.2, true, 0.0, 0.5);
             tex_view.grab_focus ();
+        }
+
+        public void insert_text_at_cursor (string text) {
+            if (tex_buffer == null) return;
+            tex_buffer.begin_user_action ();
+            tex_buffer.insert_at_cursor (text, -1);
+            tex_buffer.end_user_action ();
+        }
+
+        private void ensure_search_ctx () {
+            if (tex_search_settings == null) {
+                tex_search_settings = new GtkSource.SearchSettings ();
+                tex_search_settings.wrap_around = true;
+                tex_search_ctx = new GtkSource.SearchContext (tex_buffer, tex_search_settings);
+                tex_search_ctx.highlight = true;
+            }
+        }
+
+        public int find_text (string query, bool forward = true) {
+            ensure_search_ctx ();
+            tex_search_settings.search_text = (query != "") ? query : null;
+            if (query == "") return 0;
+
+            Gtk.TextIter start, end, cursor, mstart, mend;
+            bool wrapped;
+            tex_buffer.get_iter_at_mark (out cursor, tex_buffer.get_insert ());
+            if (!forward) {
+                if (tex_buffer.get_selection_bounds (out start, out end)) cursor = start;
+                if (tex_search_ctx.backward (cursor, out mstart, out mend, out wrapped)) {
+                    tex_buffer.select_range (mstart, mend);
+                    tex_view.scroll_to_iter (mstart, 0.2, false, 0.0, 0.5);
+                }
+            } else {
+                if (tex_buffer.get_selection_bounds (out start, out end)) cursor = end;
+                if (tex_search_ctx.forward (cursor, out mstart, out mend, out wrapped)) {
+                    tex_buffer.select_range (mstart, mend);
+                    tex_view.scroll_to_iter (mstart, 0.2, false, 0.0, 0.5);
+                }
+            }
+            return tex_search_ctx.get_occurrences_count ();
+        }
+
+        public bool replace_current (string query, string replacement) {
+            ensure_search_ctx ();
+            tex_search_settings.search_text = (query != "") ? query : null;
+            if (query == "") return false;
+            Gtk.TextIter start, end;
+            if (!tex_buffer.get_selection_bounds (out start, out end)) {
+                find_text (query, true);
+                if (!tex_buffer.get_selection_bounds (out start, out end)) return false;
+            }
+            try {
+                bool replaced = tex_search_ctx.replace (start, end, replacement, -1);
+                if (replaced) find_text (query, true);
+                return replaced;
+            } catch (GLib.Error e) {
+                return false;
+            }
+        }
+
+        public int replace_all (string query, string replacement) {
+            ensure_search_ctx ();
+            tex_search_settings.search_text = (query != "") ? query : null;
+            if (query == "") return 0;
+            try {
+                return (int) tex_search_ctx.replace_all (replacement, -1);
+            } catch (GLib.Error e) {
+                return 0;
+            }
+        }
+
+        public void clear_search () {
+            if (tex_search_settings != null) tex_search_settings.search_text = null;
         }
 
         private void cancel_pending_compile () {

@@ -74,7 +74,15 @@ namespace Belfalas.Engines.Canvas {
                         int min_w, nat_w, min_h, nat_h;
                         child.measure (Gtk.Orientation.HORIZONTAL, -1, out min_w, out nat_w, null, null);
                         child.measure (Gtk.Orientation.VERTICAL, cw, out min_h, out nat_h, null, null);
+
                         var transform = new Gsk.Transform ().translate (Graphene.Point () { x = cx, y = cy });
+                        if (Math.fabs (item.rotation_deg) > 0.01) {
+                            float half_w = (float) cw * 0.5f;
+                            float half_h = (float) ch * 0.5f;
+                            transform = transform.translate (Graphene.Point () { x = half_w, y = half_h });
+                            transform = transform.rotate ((float) item.rotation_deg);
+                            transform = transform.translate (Graphene.Point () { x = -half_w, y = -half_h });
+                        }
                         child.allocate (cw, ch, -1, transform);
                     } else {
                         int min_w, nat_w, min_h, nat_h;

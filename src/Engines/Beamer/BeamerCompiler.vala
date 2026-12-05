@@ -25,14 +25,14 @@ namespace Belfalas.Engines.Beamer {
             return FileUtils.test ("/.flatpak-info", FileTest.EXISTS);
         }
 
-        public static string? find_pdflatex () {
-            string? in_path = GLib.Environment.find_program_in_path ("pdflatex");
+        public static string? find_tool (string name) {
+            string? in_path = GLib.Environment.find_program_in_path (name);
             if (in_path != null && FileUtils.test (in_path, FileTest.IS_EXECUTABLE)) {
                 return in_path;
             }
             string[] extra_paths = {
-                "/app/texlive/bin/x86_64-linux/pdflatex",
-                "/app/texlive/bin/aarch64-linux/pdflatex"
+                "/app/texlive/bin/x86_64-linux/" + name,
+                "/app/texlive/bin/aarch64-linux/" + name
             };
             foreach (string candidate in extra_paths) {
                 if (FileUtils.test (candidate, FileTest.IS_EXECUTABLE)) {
@@ -40,6 +40,90 @@ namespace Belfalas.Engines.Beamer {
                 }
             }
             return null;
+        }
+
+        public static string? find_pdflatex () {
+            return find_tool ("pdflatex");
+        }
+
+        public static string? find_biber () {
+            return find_tool ("biber");
+        }
+
+        public static string? find_bibtex () {
+            return find_tool ("bibtex");
+        }
+
+        public static string build_bib_file (Presentation pres) {
+            if (pres.beamer_deck != null && pres.beamer_deck.bib_source.strip () != "") {
+                return pres.beamer_deck.bib_source;
+            }
+            if (pres.bibliography.size == 0) {
+                return "";
+            }
+            var sb = new StringBuilder ();
+            foreach (var entry in pres.bibliography) {
+                if (entry.key.strip () == "") continue;
+                sb.append (entry.to_bibtex ());
+                sb.append_c ('\n');
+            }
+            return sb.str;
+        }
+
+        public static string prepare_tex_source (string raw_tex, bool handout_mode) {
+            if (!handout_mode) {
+                return raw_tex;
+            }
+            int dc_idx = raw_tex.index_of ("\\documentclass");
+            if (dc_idx < 0) {
+                return raw_tex;
+            }
+            int p = skip_ws (raw_tex, dc_idx + "\\documentclass".length);
+            var sb = new StringBuilder ();
+            sb.append (raw_tex.substring (0, p));
+
+            if (p < raw_tex.length && raw_tex[p] == '[') {
+                string opts;
+                int after_opts = read_delimited (raw_tex, p, '[', ']', out opts);
+                if (after_opts >= 0) {
+                    bool has_handout = false;
+                    foreach (string part in opts.split (",")) {
+                        if (part.strip () == "handout") {
+                            has_handout = true;
+                            break;
+                        }
+                    }
+                    if (has_handout) {
+                        sb.append (raw_tex.substring (p, after_opts - p));
+                    } else if (opts.strip ().length > 0) {
+                        sb.append ("[handout,").append (opts).append_c (']');
+                    } else {
+                        sb.append ("[handout]");
+                    }
+                    p = after_opts;
+                }
+            } else {
+                sb.append ("[handout]");
+            }
+
+            int after_ws = skip_ws (raw_tex, p);
+            sb.append (raw_tex.substring (p, after_ws - p));
+            p = after_ws;
+
+            if (p < raw_tex.length && raw_tex[p] == '{') {
+                string cls_name;
+                int after_cls = read_delimited (raw_tex, p, '{', '}', out cls_name);
+                if (after_cls >= 0) {
+                    sb.append (raw_tex.substring (p, after_cls - p));
+                    p = after_cls;
+                }
+            }
+
+            if (!raw_tex.contains ("\\pgfpagesuselayout")) {
+                sb.append ("\n\\usepackage{pgfpages}\n\\pgfpagesuselayout{2 on 1}[a4paper,border shrink=5mm]\n\\setbeameroption{show notes on second screen=bottom}");
+            }
+            sb.append (raw_tex.substring (p));
+            return sb.str;
         }
 
         private string ensure_workdir () throws GLib.Error {
@@ -79,7 +163,14 @@ max_print_line = 1000
             var theme = ThemePreset.get_by_id (theme_id);
             string theme_tex = ThemeProjector.build_beamer_theme_tex (theme);
             FileUtils.set_contents (Path.build_filename (dir, "belfalas-theme.tex"), theme_tex);
-            FileUtils.set_contents (Path.build_filename (dir, "main.tex"), deck.tex_source);
+
+            string tex_to_write = prepare_tex_source (deck.tex_source, deck.handout_mode);
+            FileUtils.set_contents (Path.build_filename (dir, "main.tex"), tex_to_write);
+
+            string bib_content = build_bib_file (pres);
+            if (bib_content.strip () != "") {
+                FileUtils.set_contents (Path.build_filename (dir, "references.bib"), bib_content);
+            }
 
             string assets_dir = Path.build_filename (dir, "assets");
             DirUtils.create_with_parents (assets_dir, 0700);
@@ -118,9 +209,43 @@ max_print_line = 1000
             return launcher;
         }
 
+        private string[] build_tool_argv (string tool_path, string target_arg) {
+            string? prlimit_path = GLib.Environment.find_program_in_path ("prlimit");
+            var args = new Gee.ArrayList<string> ();
+            if (prlimit_path != null) {
+                args.add (prlimit_path);
+                args.add ("--as=1073741824");
+                args.add ("--fsize=104857600");
+                args.add ("--cpu=30");
+            }
+            args.add (tool_path);
+            args.add (target_arg);
+            return args.to_array ();
+        }
+
+        private static string? detect_bib_tool (string dir, string tex_source) {
+            string bcf_path = Path.build_filename (dir, "main.bcf");
+            if (FileUtils.test (bcf_path, FileTest.IS_REGULAR)) {
+                return find_biber ();
+            }
+            string aux_path = Path.build_filename (dir, "main.aux");
+            bool has_bib_cmd = tex_source.contains ("\\bibliography") || tex_source.contains ("\\addbibresource");
+            if (FileUtils.test (aux_path, FileTest.IS_REGULAR)) {
+                try {
+                    string aux_text;
+                    FileUtils.get_contents (aux_path, out aux_text);
+                    if (aux_text.contains ("\\bibdata") || (has_bib_cmd && aux_text.contains ("\\citation"))) {
+                        return find_bibtex ();
+                    }
+                } catch (GLib.Error e) {}
+            }
+            return null;
+        }
+
         private static bool needs_second_pass (string log_text) {
             return log_text.contains ("Rerun to get")
-                || log_text.contains ("Label(s) may have changed");
+                || log_text.contains ("Label(s) may have changed")
+                || log_text.contains ("Citation") && log_text.contains ("undefined");
         }
 
         private CompileResult finalize_result (string dir, bool proc_ok, string stdout_text) {
@@ -190,20 +315,42 @@ max_print_line = 1000
                 yield proc.communicate_utf8_async (null, cancellable, out stdout_buf, null);
                 bool ok = proc.get_successful ();
 
-                string log_check = stdout_buf ?? "";
-                string log_path = Path.build_filename (dir, "main.log");
-                if (FileUtils.test (log_path, FileTest.IS_REGULAR)) {
-                    try {
-                        FileUtils.get_contents (log_path, out log_check);
-                    } catch (GLib.Error e) {}
-                }
+                string tex_src = (pres.beamer_deck != null) ? pres.beamer_deck.tex_source : "";
+                string? bib_tool = ok ? detect_bib_tool (dir, tex_src) : null;
+                if (bib_tool != null) {
+                    var bib_proc = launcher.spawnv (build_tool_argv (bib_tool, "main"));
+                    string bib_out;
+                    yield bib_proc.communicate_utf8_async (null, cancellable, out bib_out, null);
 
-                if (ok && needs_second_pass (log_check)) {
                     var proc2 = launcher.spawnv (argv);
                     string stdout_buf2;
                     yield proc2.communicate_utf8_async (null, cancellable, out stdout_buf2, null);
                     ok = proc2.get_successful ();
                     stdout_buf = stdout_buf2 ?? stdout_buf;
+
+                    if (ok) {
+                        var proc3 = launcher.spawnv (argv);
+                        string stdout_buf3;
+                        yield proc3.communicate_utf8_async (null, cancellable, out stdout_buf3, null);
+                        ok = proc3.get_successful ();
+                        stdout_buf = stdout_buf3 ?? stdout_buf;
+                    }
+                } else {
+                    string log_check = stdout_buf ?? "";
+                    string log_path = Path.build_filename (dir, "main.log");
+                    if (FileUtils.test (log_path, FileTest.IS_REGULAR)) {
+                        try {
+                            FileUtils.get_contents (log_path, out log_check);
+                        } catch (GLib.Error e) {}
+                    }
+
+                    if (ok && needs_second_pass (log_check)) {
+                        var proc2 = launcher.spawnv (argv);
+                        string stdout_buf2;
+                        yield proc2.communicate_utf8_async (null, cancellable, out stdout_buf2, null);
+                        ok = proc2.get_successful ();
+                        stdout_buf = stdout_buf2 ?? stdout_buf;
+                    }
                 }
 
                 return finalize_result (dir, ok, stdout_buf ?? "");
@@ -234,20 +381,42 @@ max_print_line = 1000
                 proc.communicate_utf8 (null, null, out stdout_buf, null);
                 bool ok = proc.get_successful ();
 
-                string log_check = stdout_buf ?? "";
-                string log_path = Path.build_filename (dir, "main.log");
-                if (FileUtils.test (log_path, FileTest.IS_REGULAR)) {
-                    try {
-                        FileUtils.get_contents (log_path, out log_check);
-                    } catch (GLib.Error e) {}
-                }
+                string tex_src = (pres.beamer_deck != null) ? pres.beamer_deck.tex_source : "";
+                string? bib_tool = ok ? detect_bib_tool (dir, tex_src) : null;
+                if (bib_tool != null) {
+                    var bib_proc = launcher.spawnv (build_tool_argv (bib_tool, "main"));
+                    string bib_out;
+                    bib_proc.communicate_utf8 (null, null, out bib_out, null);
 
-                if (ok && needs_second_pass (log_check)) {
                     var proc2 = launcher.spawnv (argv);
                     string stdout_buf2;
                     proc2.communicate_utf8 (null, null, out stdout_buf2, null);
                     ok = proc2.get_successful ();
                     stdout_buf = stdout_buf2 ?? stdout_buf;
+
+                    if (ok) {
+                        var proc3 = launcher.spawnv (argv);
+                        string stdout_buf3;
+                        proc3.communicate_utf8 (null, null, out stdout_buf3, null);
+                        ok = proc3.get_successful ();
+                        stdout_buf = stdout_buf3 ?? stdout_buf;
+                    }
+                } else {
+                    string log_check = stdout_buf ?? "";
+                    string log_path = Path.build_filename (dir, "main.log");
+                    if (FileUtils.test (log_path, FileTest.IS_REGULAR)) {
+                        try {
+                            FileUtils.get_contents (log_path, out log_check);
+                        } catch (GLib.Error e) {}
+                    }
+
+                    if (ok && needs_second_pass (log_check)) {
+                        var proc2 = launcher.spawnv (argv);
+                        string stdout_buf2;
+                        proc2.communicate_utf8 (null, null, out stdout_buf2, null);
+                        ok = proc2.get_successful ();
+                        stdout_buf = stdout_buf2 ?? stdout_buf;
+                    }
                 }
 
                 return finalize_result (dir, ok, stdout_buf ?? "");

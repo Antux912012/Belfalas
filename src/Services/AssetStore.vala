@@ -23,10 +23,11 @@ namespace Belfalas.Services {
         private Gee.HashMap<string, AssetEntry> by_filename = new Gee.HashMap<string, AssetEntry> ();
 
         public static bool is_valid_filename (string? name) {
-            if (name == null) return false;
+            if (name == null || name.length == 0) return false;
+            if (name.contains ("..") || name.contains ("/") || name.contains ("\\")) return false;
             if (filename_regex == null) {
                 try {
-                    filename_regex = new GLib.Regex ("^[a-zA-Z0-9_-]+\\.[a-zA-Z0-9]{1,8}$");
+                    filename_regex = new GLib.Regex ("^[a-zA-Z0-9._-]+\\.[a-zA-Z0-9]{1,8}$");
                 } catch (GLib.RegexError e) {
                     return false;
                 }
@@ -55,7 +56,37 @@ namespace Belfalas.Services {
             if (low.has_suffix (".webp")) return "image/webp";
             if (low.has_suffix (".gif")) return "image/gif";
             if (low.has_suffix (".svg")) return "image/svg+xml";
+            if (low.has_suffix (".ttf")) return "font/ttf";
+            if (low.has_suffix (".otf")) return "font/otf";
+            if (low.has_suffix (".woff")) return "font/woff";
+            if (low.has_suffix (".woff2")) return "font/woff2";
+            if (low.has_suffix (".mp4")) return "video/mp4";
+            if (low.has_suffix (".webm")) return "video/webm";
+            if (low.has_suffix (".mp3")) return "audio/mpeg";
+            if (low.has_suffix (".ogg") || low.has_suffix (".oga")) return "audio/ogg";
+            if (low.has_suffix (".wav")) return "audio/wav";
             return "application/octet-stream";
+        }
+
+        /**
+         * Adds raw asset bytes while deduplicating identical payloads by SHA-256 hash.
+         */
+        public AssetEntry? add_asset_deduplicated (GLib.Bytes data, string extension = "png", string? mime_type = null) {
+            string sha = GLib.Checksum.compute_for_bytes (GLib.ChecksumType.SHA256, data);
+            string ext = sanitize_extension (extension);
+
+            foreach (var existing in list_all ()) {
+                if (existing.data == null) continue;
+                string existing_sha = GLib.Checksum.compute_for_bytes (GLib.ChecksumType.SHA256, existing.data);
+                if (existing_sha == sha) {
+                    return existing;
+                }
+            }
+
+            string id = "asset_" + sha.substring (0, 12);
+            string filename = "%s.%s".printf (id, ext);
+            string mime = (mime_type != null && mime_type != "") ? mime_type : guess_mime_type (filename);
+            return add_with_id (id, filename, mime, data);
         }
 
         public AssetEntry? add_bytes (GLib.Bytes data, string extension = "png", string? mime_type = null) {

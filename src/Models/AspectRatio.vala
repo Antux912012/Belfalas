@@ -121,7 +121,8 @@ namespace Belfalas.Models {
         REVEAL_LEFT,
         ZOOM_IN,
         CUBE_ROTATE,
-        MAGIC_FADE;
+        MAGIC_FADE,
+        MAGIC_MOVE;
 
         public string label () {
             switch (this) {
@@ -136,6 +137,7 @@ namespace Belfalas.Models {
                 case ZOOM_IN: return "Zoom In";
                 case CUBE_ROTATE: return "Cube Rotate";
                 case MAGIC_FADE: return "Magic Fade";
+                case MAGIC_MOVE: return "Magic Move";
                 default: return "None";
             }
         }
@@ -153,6 +155,7 @@ namespace Belfalas.Models {
                 case ZOOM_IN: return "zoom-in";
                 case CUBE_ROTATE: return "cube-rotate";
                 case MAGIC_FADE: return "magic-fade";
+                case MAGIC_MOVE: return "magic-move";
                 default: return "none";
             }
         }
@@ -174,6 +177,7 @@ namespace Belfalas.Models {
                 case "zoom-in": return ZOOM_IN;
                 case "cube-rotate": return CUBE_ROTATE;
                 case "magic-fade": return MAGIC_FADE;
+                case "magic-move": return MAGIC_MOVE;
                 default: return NONE;
             }
         }

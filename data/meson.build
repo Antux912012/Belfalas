@@ -30,15 +30,12 @@ install_data (
     install_dir: join_paths (get_option ('datadir'), 'icons', 'hicolor', 'scalable', 'apps')
 )
 
-install_data (
-    join_paths ('icons', 'hicolor', '256x256', 'apps', app_id + '.png'),
-    install_dir: join_paths (get_option ('datadir'), 'icons', 'hicolor', '256x256', 'apps')
-)
-
-install_data (
-    join_paths ('icons', 'hicolor', '512x512', 'apps', app_id + '.png'),
-    install_dir: join_paths (get_option ('datadir'), 'icons', 'hicolor', '512x512', 'apps')
-)
+foreach icon_sz : ['16', '24', '32', '48', '64', '128', '256', '512']
+    install_data (
+        join_paths ('icons', 'hicolor', icon_sz + 'x' + icon_sz, 'apps', app_id + '.png'),
+        install_dir: join_paths (get_option ('datadir'), 'icons', 'hicolor', icon_sz + 'x' + icon_sz, 'apps')
+    )
+endforeach
 
 install_data (
     join_paths ('icons', app_id + '-symbolic.svg'),

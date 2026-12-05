@@ -31,28 +31,37 @@ namespace Belfalas {
 
         private WelcomeView welcome_view;
         private SlideSidebar slide_sidebar;
+        private SlideSorterView slide_sorter;
         private InspectorPanel inspector_panel;
+        private ElrondChatPanel elrond_panel;
+        private Adw.ViewStack right_stack;
         private PresenterNotesBar notes_bar;
 
+        private Gtk.SearchBar search_bar;
+        private Gtk.SearchEntry find_entry;
+        private Gtk.Entry replace_entry;
+        private Gtk.Label search_status_label;
+        private string current_engine_page = "canvas";
+
         private Gtk.ToggleButton slides_toggle_btn;
+        private Gtk.ToggleButton sorter_toggle_btn;
         private Gtk.ToggleButton inspector_toggle_btn;
         private Gtk.ToggleButton notes_toggle_btn;
+        private Gtk.Button elrond_btn;
         private Gtk.Button present_btn;
+        private Adw.ButtonContent present_btn_content;
         private bool _compact = false;
         public bool compact {
             get { return _compact; }
             set {
                 if (_compact == value) return;
                 _compact = value;
-                if (present_btn != null) {
-                    if (_compact) {
-                        present_btn.icon_name = "media-playback-start-symbolic";
-                    } else {
-                        present_btn.label = "Present";
-                    }
+                if (present_btn_content != null) {
+                    present_btn_content.label = _compact ? "" : "Present";
                 }
             }
         }
+        private Gtk.Box undo_box;
         private Gtk.Button undo_btn;
         private Gtk.Button redo_btn;
         private Adw.WindowTitle window_title;
@@ -145,6 +154,30 @@ namespace Belfalas {
             elrond_act.activate.connect (() => show_elrond_assistant ());
             add_action (elrond_act);
 
+            var palette_act = new GLib.SimpleAction ("command-palette", null);
+            palette_act.activate.connect (() => show_command_palette ());
+            add_action (palette_act);
+
+            var sorter_act = new GLib.SimpleAction ("slide-sorter", null);
+            sorter_act.activate.connect (() => toggle_slide_sorter ());
+            add_action (sorter_act);
+
+            var find_act = new GLib.SimpleAction ("find-replace", null);
+            find_act.activate.connect (() => open_find_replace ());
+            add_action (find_act);
+
+            var math_act = new GLib.SimpleAction ("math-studio", null);
+            math_act.activate.connect (() => open_math_studio ());
+            add_action (math_act);
+
+            var mermaid_act = new GLib.SimpleAction ("mermaid-studio", null);
+            mermaid_act.activate.connect (() => open_mermaid_studio ());
+            add_action (mermaid_act);
+
+            var cite_act = new GLib.SimpleAction ("citation-picker", null);
+            cite_act.activate.connect (() => open_citation_picker ());
+            add_action (cite_act);
+
             var app = application as Gtk.Application;
             if (app != null) {
                 app.set_accels_for_action ("win.new", { "<Control>n" });
@@ -155,7 +188,10 @@ namespace Belfalas {
                 app.set_accels_for_action ("win.redo", { "<Control><Shift>z", "<Control>y" });
                 app.set_accels_for_action ("win.present", { "F5" });
                 app.set_accels_for_action ("win.present-from-beginning", { "<Shift>F5" });
-                app.set_accels_for_action ("win.elrond-ai", { "<Control>i" });
+                app.set_accels_for_action ("win.elrond-ai", { "<Control><Shift>e" });
+                app.set_accels_for_action ("win.command-palette", { "<Control>k", "<Control><Shift>p" });
+                app.set_accels_for_action ("win.slide-sorter", { "<Control><Shift>o" });
+                app.set_accels_for_action ("win.find-replace", { "<Control>f", "<Control>h" });
             }
         }
 
@@ -173,18 +209,26 @@ namespace Belfalas {
             slides_toggle_btn.visible = false;
             header.pack_start (slides_toggle_btn);
 
+            sorter_toggle_btn = new Gtk.ToggleButton ();
+            sorter_toggle_btn.icon_name = "view-grid-symbolic";
+            sorter_toggle_btn.tooltip_text = "Slide Sorter (Ctrl+Shift+O)";
+            sorter_toggle_btn.visible = false;
+            sorter_toggle_btn.toggled.connect (() => {
+                set_sorter_active (sorter_toggle_btn.active);
+            });
+            header.pack_start (sorter_toggle_btn);
+
             undo_btn = new Gtk.Button.from_icon_name ("edit-undo-symbolic");
             undo_btn.tooltip_text = "Undo";
             undo_btn.action_name = "win.undo";
-            undo_btn.visible = false;
 
             redo_btn = new Gtk.Button.from_icon_name ("edit-redo-symbolic");
             redo_btn.tooltip_text = "Redo";
             redo_btn.action_name = "win.redo";
-            redo_btn.visible = false;
 
-            var undo_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
+            undo_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
             undo_box.add_css_class ("linked");
+            undo_box.visible = false;
             undo_box.append (undo_btn);
             undo_box.append (redo_btn);
             header.pack_start (undo_box);
@@ -199,6 +243,15 @@ namespace Belfalas {
             file_sec.append ("Save As…", "win.save-as");
             file_sec.append ("Export…", "win.export");
             menu.append_section (null, file_sec);
+
+            var tools_sec = new GLib.Menu ();
+            tools_sec.append ("Command Palette…", "win.command-palette");
+            tools_sec.append ("Find & Replace…", "win.find-replace");
+            tools_sec.append ("Slide Sorter", "win.slide-sorter");
+            tools_sec.append ("Math & Chemistry Studio…", "win.math-studio");
+            tools_sec.append ("Mermaid Diagram Studio…", "win.mermaid-studio");
+            tools_sec.append ("Bibliography & Citations…", "win.citation-picker");
+            menu.append_section (null, tools_sec);
 
             var app_sec = new GLib.Menu ();
             app_sec.append ("App Tour & Setup", "app.tour");
@@ -229,14 +282,20 @@ namespace Belfalas {
 
             var elrond_icon = new Gtk.Image.from_resource ("/io/github/Antux912012/Belfalas/icons/ai-elrond.png");
             elrond_icon.pixel_size = 18;
-            var elrond_btn = new Gtk.Button ();
+            elrond_btn = new Gtk.Button ();
             elrond_btn.child = elrond_icon;
             elrond_btn.add_css_class ("flat");
-            elrond_btn.tooltip_text = "Elrond AI Assistant (Ctrl+I)";
+            elrond_btn.tooltip_text = "Elrond AI Assistant (Ctrl+Shift+E)";
             elrond_btn.action_name = "win.elrond-ai";
+            elrond_btn.visible = false;
             header.pack_end (elrond_btn);
 
-            present_btn = new Gtk.Button.with_label ("Present");
+            present_btn_content = new Adw.ButtonContent ();
+            present_btn_content.icon_name = "media-playback-start-symbolic";
+            present_btn_content.label = "Present";
+
+            present_btn = new Gtk.Button ();
+            present_btn.child = present_btn_content;
             present_btn.add_css_class ("suggested-action");
             present_btn.tooltip_text = "Present Slideshow (F5)";
             present_btn.action_name = "win.present";
@@ -254,6 +313,7 @@ namespace Belfalas {
             welcome_view = new WelcomeView ();
             welcome_view.new_presentation_requested.connect ((kind) => show_template_chooser (kind));
             welcome_view.open_file_requested.connect (() => prompt_open_file ());
+            welcome_view.open_or_import_requested.connect (() => prompt_open_file ());
             welcome_view.recent_file_activated.connect ((uri) => {
                 open_file (GLib.File.new_for_uri (uri));
             });
@@ -269,6 +329,7 @@ namespace Belfalas {
             slide_sidebar = new SlideSidebar ();
             slide_sidebar.slide_selected.connect ((idx) => select_slide (idx));
             slide_sidebar.add_slide_requested.connect ((layout) => add_slide (layout));
+            slide_sidebar.layout_preset_requested.connect ((layout) => add_slide (layout));
             slide_sidebar.move_slide_requested.connect ((from_i, to_i) => move_slide (from_i, to_i));
             slide_sidebar.duplicate_slide_requested.connect ((idx) => duplicate_slide (idx));
             slide_sidebar.delete_slide_requested.connect ((idx) => delete_slide (idx));
@@ -277,8 +338,8 @@ namespace Belfalas {
             right_split = new Adw.OverlaySplitView ();
             right_split.sidebar_position = Gtk.PackType.END;
             right_split.enable_show_gesture = false;
-            right_split.min_sidebar_width = 270;
-            right_split.max_sidebar_width = 340;
+            right_split.min_sidebar_width = 280;
+            right_split.max_sidebar_width = 380;
             right_split.show_sidebar = Belfalas.Services.Settings.get_default ().inspector_visible;
 
             inspector_panel = new InspectorPanel ();
@@ -299,6 +360,24 @@ namespace Belfalas {
                 if (presentation != null) slide_selection_changed (presentation.current_slide_index);
                 show_toast ("Applied theme: " + preset.name);
             });
+            inspector_panel.layout_applied.connect ((layout) => {
+                if (presentation == null || presentation.engine != EngineKind.CANVAS) return;
+                if (presentation.current_slide_index < 0 || presentation.current_slide_index >= presentation.slides.size) return;
+                var theme = ThemePreset.get_by_id (presentation.theme_id);
+                var templated = SlideLayoutPreset.create_canvas_slide (layout, presentation.aspect_ratio, theme);
+                var cur = presentation.slides[presentation.current_slide_index];
+                cur.items.clear ();
+                foreach (var it in templated.items) {
+                    cur.items.add (it.clone_item ());
+                }
+                mark_dirty ();
+                slide_sidebar.refresh ();
+                slide_selection_changed (presentation.current_slide_index);
+                show_toast ("Applied slide layout");
+            });
+            inspector_panel.edit_equation_requested.connect ((item) => {
+                open_math_studio (item.latex_source, item);
+            });
             inspector_panel.replace_image_requested.connect ((item) => replace_image_requested (item));
             inspector_panel.web_theme_changed.connect (() => {
                 mark_dirty ();
@@ -310,13 +389,93 @@ namespace Belfalas {
             });
             inspector_panel.beamer_settings_changed.connect (() => mark_dirty ());
             inspector_panel.beamer_recompile_requested.connect (() => beamer_compile_requested ());
-            right_split.sidebar = inspector_panel;
+
+            elrond_panel = new ElrondChatPanel ();
+            elrond_panel.close_requested.connect (() => {
+                if (right_stack != null) right_stack.visible_child_name = "inspector";
+                right_split.show_sidebar = false;
+                inspector_toggle_btn.active = false;
+            });
+            elrond_panel.open_settings_requested.connect (() => {
+                var app = application as Application;
+                if (app != null) app.show_preferences_dialog ();
+            });
+            elrond_panel.apply_notes_requested.connect ((notes_txt) => {
+                apply_elrond_notes (notes_txt);
+            });
+            elrond_panel.insert_text_requested.connect ((txt) => {
+                insert_elrond_text (txt);
+            });
+
+            right_stack = new Adw.ViewStack ();
+            right_stack.vexpand = true;
+            var insp_page = right_stack.add_titled (inspector_panel, "inspector", "Inspector");
+            insp_page.icon_name = "document-properties-symbolic";
+            var elrond_page = right_stack.add_titled (elrond_panel, "elrond", "Elrond AI");
+            elrond_page.icon_name = "system-run-symbolic";
+
+            var right_toolbar = new Adw.ToolbarView ();
+            var right_header = new Adw.HeaderBar ();
+            right_header.show_start_title_buttons = false;
+            right_header.show_end_title_buttons = false;
+            right_header.add_css_class ("flat");
+            var switcher = new Adw.ViewSwitcher ();
+            switcher.stack = right_stack;
+            switcher.policy = Adw.ViewSwitcherPolicy.NARROW;
+            right_header.title_widget = switcher;
+            right_toolbar.add_top_bar (right_header);
+            right_toolbar.content = right_stack;
+
+            right_split.sidebar = right_toolbar;
 
             var center_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
+
+            // Deck-wide Find & Replace Bar (Ctrl+F / Ctrl+H)
+            search_bar = build_find_replace_bar ();
+            center_box.append (search_bar);
+
             engine_stack = new Gtk.Stack ();
             engine_stack.hexpand = true;
             engine_stack.vexpand = true;
             engine_stack.transition_type = Gtk.StackTransitionType.CROSSFADE;
+
+            slide_sorter = new SlideSorterView ();
+            slide_sorter.slide_activated.connect ((idx) => {
+                set_sorter_active (false);
+                select_slide (idx);
+            });
+            slide_sorter.move_slide_requested.connect ((from_i, to_i) => {
+                move_slide (from_i, to_i);
+                slide_sorter.refresh ();
+            });
+            slide_sorter.duplicate_slides_requested.connect ((indices) => {
+                if (presentation == null) return;
+                for (int i = indices.size - 1; i >= 0; i--) {
+                    duplicate_slide (indices[i]);
+                }
+                slide_sorter.refresh ();
+            });
+            slide_sorter.delete_slides_requested.connect ((indices) => {
+                if (presentation == null) return;
+                for (int i = indices.size - 1; i >= 0; i--) {
+                    delete_slide (indices[i]);
+                }
+                slide_sorter.refresh ();
+            });
+            slide_sorter.assign_transition_requested.connect ((indices, trans) => {
+                if (presentation == null) return;
+                foreach (int idx in indices) {
+                    if (idx >= 0 && idx < presentation.slides.size) {
+                        presentation.slides[idx].transition = trans;
+                    }
+                }
+                mark_dirty ();
+                slide_sorter.refresh ();
+                show_toast ("Assigned %s transition".printf (trans.label ()));
+            });
+            slide_sorter.close_requested.connect (() => set_sorter_active (false));
+            engine_stack.add_named (slide_sorter, "sorter");
+
             center_box.append (engine_stack);
 
             notes_bar = new PresenterNotesBar ();
@@ -437,44 +596,505 @@ namespace Belfalas {
         }
 
         public void show_elrond_assistant () {
-            SlideModel? cur_slide = null;
-            if (presentation != null &&
-                presentation.current_slide_index >= 0 &&
-                presentation.current_slide_index < presentation.slides.size) {
-                cur_slide = presentation.slides[presentation.current_slide_index];
+            SlideModel? cur_slide = get_current_slide ();
+            if (presentation == null) return;
+            elrond_panel.set_context (presentation, cur_slide, history);
+            right_stack.visible_child_name = "elrond";
+            right_split.show_sidebar = true;
+            inspector_toggle_btn.active = true;
+            elrond_panel.focus_input ();
+        }
+
+        private SlideModel? get_current_slide () {
+            if (presentation == null || presentation.current_slide_index < 0 ||
+                presentation.current_slide_index >= presentation.slides.size) {
+                return null;
+            }
+            return presentation.slides[presentation.current_slide_index];
+        }
+
+        private void apply_elrond_notes (string notes_txt) {
+            if (presentation == null) return;
+            var cur_slide = get_current_slide ();
+            mark_dirty ();
+            if (presentation.engine == EngineKind.CANVAS && cur_slide != null) {
+                cur_slide.notes = notes_txt;
+                notes_bar.set_notes (notes_txt);
+            } else if (presentation.engine == EngineKind.WEB_MARKDOWN && presentation.web_deck != null) {
+                update_web_slide_notes (presentation.web_deck, presentation.current_slide_index, notes_txt);
+                notes_bar.set_notes (notes_txt);
+            } else if (presentation.engine == EngineKind.LATEX_BEAMER && presentation.beamer_deck != null) {
+                presentation.beamer_deck.per_page_notes[presentation.preview_slide_index] = notes_txt;
+                notes_bar.set_notes (notes_txt);
+            }
+            show_toast ("Applied AI speaker notes");
+        }
+
+        private void insert_elrond_text (string txt) {
+            if (presentation == null) return;
+            var coord = coordinator as StudioCoordinator;
+            if (presentation.engine == EngineKind.CANVAS && coord != null) {
+                var item = new CanvasItemModel (CanvasItemType.TEXT);
+                item.x = 320.0;
+                item.y = 320.0;
+                item.width = 960.0;
+                item.height = 420.0;
+                item.text = txt;
+                item.font_size = 24;
+                item.color = ThemePreset.get_by_id (presentation.theme_id).fg;
+                coord.insert_custom_canvas_item (item);
+            } else if (presentation.engine == EngineKind.WEB_MARKDOWN && coord != null && coord.get_web_view () != null) {
+                coord.get_web_view ().insert_text_at_cursor ("\n" + txt + "\n");
+            } else if (presentation.engine == EngineKind.LATEX_BEAMER && coord != null && coord.get_beamer_view () != null) {
+                coord.get_beamer_view ().insert_text_at_cursor ("\n" + txt + "\n");
+            }
+            mark_dirty ();
+            show_toast ("Inserted content into deck");
+        }
+
+        public void show_command_palette () {
+            var palette = new CommandPaletteDialog (this);
+            palette.add_default_belfalas_commands ();
+            palette.command_triggered.connect (dispatch_command_action);
+            palette.present (this);
+        }
+
+        private void dispatch_command_action (string action_id) {
+            switch (action_id) {
+                case "file.new":
+                case "win.new":
+                    activate_action ("new", null);
+                    break;
+                case "file.open":
+                case "win.open":
+                    activate_action ("open", null);
+                    break;
+                case "file.save":
+                case "win.save":
+                    activate_action ("save", null);
+                    break;
+                case "file.save-as":
+                case "win.save-as":
+                    activate_action ("save-as", null);
+                    break;
+                case "file.export":
+                case "win.export":
+                    activate_action ("export", null);
+                    break;
+                case "slide.new":
+                    add_slide (SlideLayoutKind.TITLE_BULLETS);
+                    break;
+                case "slide.duplicate":
+                    if (presentation != null) duplicate_slide (presentation.current_slide_index);
+                    break;
+                case "slide.delete":
+                    if (presentation != null) delete_slide (presentation.current_slide_index);
+                    break;
+                case "slide.sorter":
+                case "win.slide-sorter":
+                    toggle_slide_sorter ();
+                    break;
+                case "slide.grid":
+                case "win.toggle-grid":
+                    activate_action ("toggle-grid", null);
+                    break;
+                case "slide.snap":
+                case "win.toggle-snap":
+                    activate_action ("toggle-snap", null);
+                    break;
+                case "slide.find":
+                case "win.find-replace":
+                    open_find_replace ();
+                    break;
+                case "insert.equation":
+                case "studio.math":
+                case "win.math-studio":
+                    open_math_studio ();
+                    break;
+                case "insert.mermaid":
+                case "studio.mermaid":
+                case "win.mermaid-studio":
+                    open_mermaid_studio ();
+                    break;
+                case "insert.table":
+                case "win.insert-table":
+                    activate_action ("insert-table", null);
+                    break;
+                case "insert.chart":
+                case "win.insert-chart":
+                    activate_action ("insert-chart", null);
+                    break;
+                case "studio.citations":
+                case "win.citation-picker":
+                    open_citation_picker ();
+                    break;
+                case "studio.present":
+                case "win.present":
+                    activate_action ("present", null);
+                    break;
+                case "studio.present-start":
+                case "win.present-from-beginning":
+                    activate_action ("present-from-beginning", null);
+                    break;
+                case "elrond.toggle":
+                case "win.elrond-ai":
+                    show_elrond_assistant ();
+                    break;
+                case "app.preferences":
+                    var app = application as Application;
+                    if (app != null) app.show_preferences_dialog ();
+                    break;
+                case "app.shortcuts":
+                    var app = application as Application;
+                    if (app != null) app.show_shortcuts_dialog ();
+                    break;
+                default:
+                    if (has_action (action_id)) activate_action (action_id, null);
+                    break;
+            }
+        }
+
+        private void toggle_slide_sorter () {
+            if (presentation == null) return;
+            set_sorter_active (!sorter_toggle_btn.active);
+        }
+
+        private void set_sorter_active (bool active) {
+            if (sorter_toggle_btn.active != active) {
+                sorter_toggle_btn.active = active;
+            }
+            if (active && presentation != null) {
+                var coord = coordinator as StudioCoordinator;
+                slide_sorter.set_presentation (presentation, coord != null ? coord.texture_cache : null);
+                engine_stack.visible_child_name = "sorter";
+            } else if (engine_stack.get_child_by_name (current_engine_page) != null) {
+                engine_stack.visible_child_name = current_engine_page;
+            }
+        }
+
+        public void open_find_replace () {
+            if (presentation == null) return;
+            search_bar.search_mode_enabled = true;
+            find_entry.grab_focus ();
+        }
+
+        private Gtk.SearchBar build_find_replace_bar () {
+            var bar = new Gtk.SearchBar ();
+            bar.show_close_button = true;
+
+            var row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
+            find_entry = new Gtk.SearchEntry ();
+            find_entry.placeholder_text = "Find…";
+            find_entry.width_chars = 14;
+            find_entry.search_changed.connect (() => run_deck_find (true, false));
+            find_entry.activate.connect (() => run_deck_find (true, true));
+
+            replace_entry = new Gtk.Entry ();
+            replace_entry.placeholder_text = "Replace…";
+            replace_entry.width_chars = 12;
+
+            var prev_btn = new Gtk.Button.from_icon_name ("go-up-symbolic");
+            prev_btn.tooltip_text = "Previous match";
+            prev_btn.clicked.connect (() => run_deck_find (false, true));
+
+            var next_btn = new Gtk.Button.from_icon_name ("go-down-symbolic");
+            next_btn.tooltip_text = "Next match";
+            next_btn.clicked.connect (() => run_deck_find (true, true));
+
+            var rep_btn = new Gtk.Button.with_label ("Replace");
+            rep_btn.clicked.connect (run_deck_replace_one);
+
+            var rep_all_btn = new Gtk.Button.with_label ("All");
+            rep_all_btn.tooltip_text = "Replace All";
+            rep_all_btn.clicked.connect (run_deck_replace_all);
+
+            search_status_label = new Gtk.Label ("");
+            search_status_label.add_css_class ("dim-label");
+            search_status_label.add_css_class ("caption");
+            search_status_label.add_css_class ("numeric");
+
+            row.append (find_entry);
+            row.append (prev_btn);
+            row.append (next_btn);
+            row.append (replace_entry);
+            row.append (rep_btn);
+            row.append (rep_all_btn);
+            row.append (search_status_label);
+
+            var bar_scroll = new Gtk.ScrolledWindow ();
+            bar_scroll.set_policy (Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER);
+            bar_scroll.propagate_natural_width = true;
+            bar_scroll.child = row;
+
+            bar.child = bar_scroll;
+            bar.connect_entry (find_entry);
+            bar.notify["search-mode-enabled"].connect (() => {
+                if (!bar.search_mode_enabled && coordinator != null) {
+                    var coord = coordinator as StudioCoordinator;
+                    if (coord != null && coord.get_web_view () != null) coord.get_web_view ().clear_search ();
+                    if (coord != null && coord.get_beamer_view () != null) coord.get_beamer_view ().clear_search ();
+                }
+            });
+            return bar;
+        }
+
+        private void run_deck_find (bool forward, bool step_slide) {
+            if (presentation == null) return;
+            string q = find_entry.text;
+            if (q == "") {
+                search_status_label.label = "";
+                return;
+            }
+            var coord = coordinator as StudioCoordinator;
+            if (presentation.engine == EngineKind.WEB_MARKDOWN && coord != null && coord.get_web_view () != null) {
+                int count = coord.get_web_view ().find_text (q, forward);
+                search_status_label.label = "%d match(es)".printf (count);
+                return;
+            }
+            if (presentation.engine == EngineKind.LATEX_BEAMER && coord != null && coord.get_beamer_view () != null) {
+                int count = coord.get_beamer_view ().find_text (q, forward);
+                search_status_label.label = "%d match(es)".printf (count);
+                return;
             }
 
-            var dialog = new ElrondAssistantDialog (presentation, cur_slide, history);
-            dialog.applied_to_slide.connect ((is_notes) => {
-                if (presentation == null) return;
-                mark_dirty ();
-                if (is_notes) {
-                    if (presentation.engine == EngineKind.CANVAS && cur_slide != null) {
-                        notes_bar.set_notes (cur_slide.notes);
-                    } else if (presentation.engine == EngineKind.LATEX_BEAMER && presentation.beamer_deck != null) {
-                        string note = presentation.beamer_deck.per_page_notes.has_key (presentation.preview_slide_index)
-                            ? presentation.beamer_deck.per_page_notes[presentation.preview_slide_index]
-                            : "";
-                        notes_bar.set_notes (note);
+            string ql = q.down ();
+            var matched_slides = new Gee.ArrayList<int> ();
+            int total_hits = 0;
+            for (int i = 0; i < presentation.slides.size; i++) {
+                var s = presentation.slides[i];
+                bool slide_hit = false;
+                if (s.notes.down ().contains (ql)) {
+                    total_hits++;
+                    slide_hit = true;
+                }
+                foreach (var it in s.items) {
+                    if (it.text.down ().contains (ql) || it.latex_source.down ().contains (ql)) {
+                        total_hits++;
+                        slide_hit = true;
                     }
-                    show_toast ("Applied AI speaker notes");
+                }
+                if (slide_hit) matched_slides.add (i);
+            }
+            search_status_label.label = "%d hit(s) on %d slide(s)".printf (total_hits, matched_slides.size);
+            if (matched_slides.size > 0 && step_slide) {
+                int cur = presentation.current_slide_index;
+                int target = matched_slides[0];
+                if (forward) {
+                    foreach (int idx in matched_slides) {
+                        if (idx > cur) { target = idx; break; }
+                    }
                 } else {
-                    slide_sidebar.refresh ();
-                    if (presentation.engine == EngineKind.CANVAS) {
-                        slide_selection_changed (presentation.current_slide_index);
-                    } else {
-                        presentation_loaded (presentation);
+                    target = matched_slides[matched_slides.size - 1];
+                    for (int j = matched_slides.size - 1; j >= 0; j--) {
+                        if (matched_slides[j] < cur) { target = matched_slides[j]; break; }
                     }
-                    show_toast ("Inserted AI content into slide");
                 }
-            });
-            dialog.open_preferences_requested.connect (() => {
-                var app = application as Application;
-                if (app != null) {
-                    app.show_preferences_dialog ();
+                select_slide (target);
+            }
+        }
+
+        private void run_deck_replace_one () {
+            if (presentation == null) return;
+            string q = find_entry.text;
+            string rep = replace_entry.text;
+            if (q == "") return;
+            var coord = coordinator as StudioCoordinator;
+            if (presentation.engine == EngineKind.WEB_MARKDOWN && coord != null && coord.get_web_view () != null) {
+                if (coord.get_web_view ().replace_current (q, rep)) mark_dirty ();
+                return;
+            }
+            if (presentation.engine == EngineKind.LATEX_BEAMER && coord != null && coord.get_beamer_view () != null) {
+                if (coord.get_beamer_view ().replace_current (q, rep)) mark_dirty ();
+                return;
+            }
+            var slide = get_current_slide ();
+            if (slide == null) return;
+            foreach (var it in slide.items) {
+                if (it.text.contains (q)) {
+                    it.text = replace_first (it.text, q, rep);
+                    mark_dirty ();
+                    if (coord != null) coord.refresh_canvas ();
+                    run_deck_find (true, false);
+                    return;
                 }
+            }
+            if (slide.notes.contains (q)) {
+                slide.notes = replace_first (slide.notes, q, rep);
+                notes_bar.set_notes (slide.notes);
+                mark_dirty ();
+                run_deck_find (true, false);
+            }
+        }
+
+        private void run_deck_replace_all () {
+            if (presentation == null) return;
+            string q = find_entry.text;
+            string rep = replace_entry.text;
+            if (q == "") return;
+            var coord = coordinator as StudioCoordinator;
+            if (presentation.engine == EngineKind.WEB_MARKDOWN && coord != null && coord.get_web_view () != null) {
+                int n = coord.get_web_view ().replace_all (q, rep);
+                if (n > 0) mark_dirty ();
+                search_status_label.label = "Replaced %d".printf (n);
+                return;
+            }
+            if (presentation.engine == EngineKind.LATEX_BEAMER && coord != null && coord.get_beamer_view () != null) {
+                int n = coord.get_beamer_view ().replace_all (q, rep);
+                if (n > 0) mark_dirty ();
+                search_status_label.label = "Replaced %d".printf (n);
+                return;
+            }
+            int count = 0;
+            foreach (var s in presentation.slides) {
+                if (s.notes.contains (q)) {
+                    s.notes = s.notes.replace (q, rep);
+                    count++;
+                }
+                foreach (var it in s.items) {
+                    if (it.text.contains (q)) {
+                        it.text = it.text.replace (q, rep);
+                        count++;
+                    }
+                    if (it.latex_source.contains (q)) {
+                        it.latex_source = it.latex_source.replace (q, rep);
+                        count++;
+                    }
+                }
+            }
+            if (count > 0) {
+                mark_dirty ();
+                if (coord != null) coord.refresh_canvas ();
+                slide_sidebar.refresh ();
+                var cur = get_current_slide ();
+                if (cur != null) notes_bar.set_notes (cur.notes);
+            }
+            search_status_label.label = "Updated %d field(s)".printf (count);
+        }
+
+        private static string replace_first (string source, string target, string rep) {
+            int idx = source.index_of (target);
+            if (idx < 0) return source;
+            return source.substring (0, idx) + rep + source.substring (idx + target.length);
+        }
+
+        public void open_math_studio (string? initial_tex = null, CanvasItemModel? target_item = null) {
+            var dlg = new MathChemEditorDialog (initial_tex, false);
+            dlg.insert_equation.connect ((tex) => {
+                if (presentation == null) return;
+                var coord = coordinator as StudioCoordinator;
+                if (target_item != null) {
+                    target_item.latex_source = tex;
+                    target_item.text = tex;
+                    mark_dirty ();
+                    if (coord != null) coord.refresh_canvas ();
+                    return;
+                }
+                if (presentation.engine == EngineKind.CANVAS && coord != null) {
+                    var item = new CanvasItemModel (CanvasItemType.EQUATION);
+                    item.x = 460.0;
+                    item.y = 440.0;
+                    item.width = 620.0;
+                    item.height = 180.0;
+                    item.latex_source = tex;
+                    item.text = tex;
+                    item.font_size = 34;
+                    var theme = ThemePreset.get_by_id (presentation.theme_id);
+                    item.color = theme.fg;
+                    item.background_color = theme.surface;
+                    item.border_radius = 12;
+                    coord.insert_custom_canvas_item (item);
+                } else if (presentation.engine == EngineKind.WEB_MARKDOWN && coord != null && coord.get_web_view () != null) {
+                    coord.get_web_view ().insert_text_at_cursor ("\n$$\n%s\n$$\n".printf (tex));
+                } else if (presentation.engine == EngineKind.LATEX_BEAMER && coord != null && coord.get_beamer_view () != null) {
+                    coord.get_beamer_view ().insert_text_at_cursor ("\n\\[\n%s\n\\]\n".printf (tex));
+                }
+                mark_dirty ();
             });
-            dialog.present (this);
+            dlg.insert_markdown.connect ((blk) => insert_elrond_text (blk));
+            dlg.present (this);
+        }
+
+        public void open_mermaid_studio () {
+            var dlg = new MermaidFlowStudioDialog ();
+            dlg.insert_mermaid.connect ((src) => {
+                if (presentation == null) return;
+                var coord = coordinator as StudioCoordinator;
+                if (presentation.engine == EngineKind.WEB_MARKDOWN && coord != null && coord.get_web_view () != null) {
+                    coord.get_web_view ().insert_text_at_cursor ("\n```mermaid\n%s\n```\n".printf (src));
+                } else if (presentation.engine == EngineKind.CANVAS && coord != null) {
+                    var item = new CanvasItemModel (CanvasItemType.TEXT);
+                    item.x = 340.0;
+                    item.y = 320.0;
+                    item.width = 920.0;
+                    item.height = 460.0;
+                    item.text = "Diagram:\n" + src;
+                    item.font_family = "Monospace";
+                    item.font_size = 18;
+                    item.color = ThemePreset.get_by_id (presentation.theme_id).fg;
+                    coord.insert_custom_canvas_item (item);
+                } else if (presentation.engine == EngineKind.LATEX_BEAMER && coord != null && coord.get_beamer_view () != null) {
+                    coord.get_beamer_view ().insert_text_at_cursor ("\n%% Mermaid Diagram:\n%% " + src.replace ("\n", "\n%% ") + "\n");
+                }
+                mark_dirty ();
+                show_toast ("Inserted diagram");
+            });
+            dlg.present (this);
+        }
+
+        public void open_citation_picker () {
+            if (presentation == null) return;
+            var dlg = new CitationPickerDialog (presentation);
+            dlg.insert_citation_requested.connect ((entry) => {
+                var coord = coordinator as StudioCoordinator;
+                if (presentation.engine == EngineKind.LATEX_BEAMER && coord != null && coord.get_beamer_view () != null) {
+                    coord.get_beamer_view ().insert_text_at_cursor ("\\cite{%s}".printf (entry.key));
+                } else if (presentation.engine == EngineKind.WEB_MARKDOWN && coord != null && coord.get_web_view () != null) {
+                    coord.get_web_view ().insert_text_at_cursor ("[@%s]".printf (entry.key));
+                } else if (presentation.engine == EngineKind.CANVAS && coord != null) {
+                    string cite_text = "(%s, %s)".printf (entry.author != "" ? entry.author : entry.key, entry.year);
+                    var item = new CanvasItemModel (CanvasItemType.TEXT);
+                    item.x = 120.0;
+                    item.y = 920.0;
+                    item.width = 720.0;
+                    item.height = 90.0;
+                    item.text = "%s — %s".printf (cite_text, entry.title);
+                    item.font_size = 18;
+                    item.color = ThemePreset.get_by_id (presentation.theme_id).fg_muted;
+                    coord.insert_custom_canvas_item (item);
+                }
+                mark_dirty ();
+            });
+            dlg.generate_references_slide_requested.connect ((entries) => {
+                if (presentation == null) return;
+                var sb = new StringBuilder ();
+                for (int i = 0; i < entries.size; i++) {
+                    var e = entries[i];
+                    sb.append ("[%d] %s (%s). %s. %s %s\n".printf (
+                        i + 1, e.author, e.year, e.title, e.venue,
+                        e.doi != "" ? ("DOI: " + e.doi) : ""
+                    ));
+                }
+                var coord = coordinator as StudioCoordinator;
+                if (presentation.engine == EngineKind.CANVAS) {
+                    var theme = ThemePreset.get_by_id (presentation.theme_id);
+                    var ref_slide = SlideLayoutPreset.create_canvas_slide (SlideLayoutKind.TITLE_BULLETS, presentation.aspect_ratio, theme);
+                    if (ref_slide.items.size >= 1) ref_slide.items[0].text = "References";
+                    if (ref_slide.items.size >= 2) {
+                        ref_slide.items[1].text = sb.str.strip ();
+                        ref_slide.items[1].font_size = 20;
+                    }
+                    history.push_and_execute (new AddSlideCommand (presentation, ref_slide, presentation.slides.size));
+                    slide_sidebar.refresh ();
+                    select_slide (presentation.slides.size - 1);
+                } else if (presentation.engine == EngineKind.WEB_MARKDOWN && coord != null && coord.get_web_view () != null) {
+                    coord.get_web_view ().insert_text_at_cursor ("\n---\n\n## References\n\n" + sb.str);
+                } else if (presentation.engine == EngineKind.LATEX_BEAMER && coord != null && coord.get_beamer_view () != null) {
+                    coord.get_beamer_view ().insert_text_at_cursor ("\n\\begin{frame}{References}\n\\bibliographystyle{plain}\n\\bibliography{references}\n\\end{frame}\n");
+                }
+                mark_dirty ();
+                show_toast ("Added References slide");
+            });
+            dlg.present (this);
         }
 
         private void update_undo_redo_ui () {
@@ -511,24 +1131,26 @@ namespace Belfalas {
 
             main_stack.visible_child_name = "studio";
             present_btn.visible = true;
+            elrond_btn.visible = true;
+            sorter_toggle_btn.visible = true;
             inspector_toggle_btn.visible = true;
             notes_toggle_btn.visible = true;
 
             bool is_canvas = (pres.engine == EngineKind.CANVAS);
             slides_toggle_btn.visible = is_canvas;
             left_split.show_sidebar = is_canvas;
-            undo_btn.visible = is_canvas;
-            redo_btn.visible = is_canvas;
+            undo_box.visible = is_canvas;
 
             slide_sidebar.set_presentation (pres);
             select_slide (pres.current_slide_index);
             update_title ();
             presentation_loaded (pres);
 
-            string target_name = (pres.engine == EngineKind.CANVAS) ? "canvas"
+            current_engine_page = (pres.engine == EngineKind.CANVAS) ? "canvas"
                 : (pres.engine == EngineKind.WEB_MARKDOWN ? "web" : "beamer");
-            if (engine_stack.get_child_by_name (target_name) != null) {
-                engine_stack.visible_child_name = target_name;
+            set_sorter_active (false);
+            if (engine_stack.get_child_by_name (current_engine_page) != null) {
+                engine_stack.visible_child_name = current_engine_page;
             }
         }
 
@@ -573,6 +1195,7 @@ namespace Belfalas {
 
             var slide = presentation.slides[clamped];
             inspector_panel.set_context (presentation, slide, null);
+            elrond_panel.set_context (presentation, slide, history);
             notes_bar.set_notes (slide.notes);
             slide_selection_changed (clamped);
         }

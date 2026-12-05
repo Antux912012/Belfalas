@@ -16,5 +16,8 @@
     <file>templates/beamer/clean-academic.tex</file>
     <file>templates/beamer/classic-madrid.tex</file>
     <file>templates/beamer/dark-technical.tex</file>
+    <file>web/belfalas-math.js</file>
+    <file>web/belfalas-math.css</file>
+    <file>web/belfalas-mermaid.js</file>
   </gresource>
 </gresources>

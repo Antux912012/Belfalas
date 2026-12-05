@@ -141,7 +141,470 @@ namespace Belfalas.Services {
             return best;
         }
 
+        // ==================== XML / MARKUP HELPERS ====================
+
+        private static string strip_xml_bom (string raw) {
+            string s = raw;
+            if (s.has_prefix ("\xef\xbb\xbf")) {
+                s = s.substring (3);
+            }
+            return s.strip ();
+        }
+
+        private static string? markup_attr (
+            [CCode (array_length = false, array_null_terminated = true)] string[] names,
+            [CCode (array_length = false, array_null_terminated = true)] string[] values,
+            string target
+        ) {
+            for (int i = 0; i < names.length && i < values.length; i++) {
+                if (names[i] == target) return values[i];
+            }
+            return null;
+        }
+
+        private static void run_markup (string raw_xml, GLib.MarkupParser parser, void* user_data) {
+            string clean = strip_xml_bom (raw_xml);
+            if (clean.length == 0) return;
+            var ctx = new GLib.MarkupParseContext (parser, 0, user_data, null);
+            try {
+                ctx.parse (clean, (ssize_t) clean.length);
+                ctx.end_parse ();
+            } catch (GLib.MarkupError e) {
+                warning ("Office XML parse warning: %s", e.message);
+            }
+        }
+
+        private static string table_rows_to_json (Gee.ArrayList<Gee.ArrayList<string>> rows) {
+            var b = new Json.Builder ();
+            b.begin_array ();
+            foreach (var row in rows) {
+                b.begin_array ();
+                foreach (string cell in row) {
+                    b.add_string_value (cell);
+                }
+                b.end_array ();
+            }
+            b.end_array ();
+            var gen = new Json.Generator ();
+            gen.set_root (b.get_root ());
+            return gen.to_data (null);
+        }
+
+        private static Gee.ArrayList<Gee.ArrayList<string>> parse_table_json_rows (CanvasItemModel item) {
+            var rows = new Gee.ArrayList<Gee.ArrayList<string>> ();
+            if (item.table_json.strip ().length > 0) {
+                try {
+                    var parser = new Json.Parser ();
+                    parser.load_from_data (item.table_json);
+                    var root = parser.get_root ();
+                    if (root != null && root.get_node_type () == Json.NodeType.ARRAY) {
+                        foreach (var rnode in root.get_array ().get_elements ()) {
+                            if (rnode.get_node_type () != Json.NodeType.ARRAY) continue;
+                            var row = new Gee.ArrayList<string> ();
+                            foreach (var cnode in rnode.get_array ().get_elements ()) {
+                                row.add (cnode.get_node_type () == Json.NodeType.VALUE ? (cnode.get_string () ?? "") : "");
+                            }
+                            if (row.size > 0) rows.add (row);
+                        }
+                    }
+                } catch (GLib.Error e) {}
+            }
+            if (rows.size == 0 && item.text.strip ().length > 0) {
+                foreach (string line in item.text.split ("\n")) {
+                    string t = line.strip ();
+                    if (t.length == 0) continue;
+                    var row = new Gee.ArrayList<string> ();
+                    string sep = t.contains ("|") ? "|" : (t.contains ("\t") ? "\t" : ",");
+                    foreach (string cell in t.split (sep)) {
+                        row.add (cell.strip ());
+                    }
+                    if (row.size > 0) rows.add (row);
+                }
+            }
+            return rows;
+        }
+
         // ==================== ODP IMPORT & EXPORT ====================
+
+        private class OdpStyleProps : GLib.Object {
+            public int font_size_pt = 0;
+            public int bold = -1;
+            public int italic = -1;
+            public string? color = null;
+            public string? font_family = null;
+            public int text_align = -1;
+            public string? fill_color = null;
+            public string? stroke_color = null;
+            public double stroke_width_cm = 0.0;
+        }
+
+        private class OdpGroupCtx : GLib.Object {
+            public Gee.ArrayList<CanvasItemModel> items = new Gee.ArrayList<CanvasItemModel> ();
+        }
+
+        private class OdpImportState : GLib.Object {
+            public Presentation pres;
+            public ZipEntries zip;
+            public Gee.HashMap<string, string> dp_bg_map = new Gee.HashMap<string, string> ();
+            public Gee.HashMap<string, OdpStyleProps> styles = new Gee.HashMap<string, OdpStyleProps> ();
+            public double page_w_cm = 28.0;
+            public double page_h_cm = 15.75;
+            public double scale = 1500.0 / 15.75;
+            public double min_x = 0.0;
+
+            public string cur_style_name = "";
+            public SlideModel? cur_slide = null;
+            public bool in_notes = false;
+            public StringBuilder notes_buf = new StringBuilder ();
+            public bool in_frame = false;
+            public double fx = 120.0;
+            public double fy = 120.0;
+            public double fw = 800.0;
+            public double fh = 200.0;
+            public double f_rot = 0.0;
+            public string frame_style = "";
+            public bool in_textbox = false;
+            public StringBuilder text_buf = new StringBuilder ();
+            public string active_text_style = "";
+            public int active_align = 0;
+            public bool capture_text = false;
+            public bool in_table = false;
+            public Gee.ArrayList<Gee.ArrayList<string>>? table_rows = null;
+            public Gee.ArrayList<string>? cur_row = null;
+            public bool in_cell = false;
+            public StringBuilder cell_buf = new StringBuilder ();
+            public CanvasItemModel? pending_shape = null;
+            public StringBuilder shape_text_buf = new StringBuilder ();
+            public Gee.ArrayList<OdpGroupCtx> group_stack = new Gee.ArrayList<OdpGroupCtx> ();
+
+            public OdpImportState (Presentation pres, ZipEntries zip) {
+                this.pres = pres;
+                this.zip = zip;
+                this.min_x = pres.aspect_ratio.min_x ();
+            }
+
+            public void add_item (CanvasItemModel item) {
+                if (group_stack.size > 0) {
+                    group_stack[group_stack.size - 1].items.add (item);
+                } else if (cur_slide != null) {
+                    cur_slide.items.add (item);
+                }
+            }
+        }
+
+        private static double parse_odf_rotate_deg (string? transform) {
+            if (transform == null) return 0.0;
+            int idx = transform.index_of ("rotate");
+            if (idx < 0) return 0.0;
+            int op = transform.index_of_char ('(', idx);
+            int cl = transform.index_of_char (')', op + 1);
+            if (op < 0 || cl <= op) return 0.0;
+            double rad = 0.0;
+            if (double.try_parse (transform.substring (op + 1, cl - op - 1).strip (), out rad)) {
+                return -rad * 180.0 / Math.PI;
+            }
+            return 0.0;
+        }
+
+        private static int parse_odf_align (string? align) {
+            if (align == null) return -1;
+            switch (align.strip ().down ()) {
+                case "center": return 1;
+                case "end":
+                case "right": return 2;
+                case "justify": return 3;
+                case "start":
+                case "left": return 0;
+                default: return -1;
+            }
+        }
+
+        private static void odp_start_el (
+            GLib.MarkupParseContext ctx,
+            string ename,
+            [CCode (array_length = false, array_null_terminated = true)] string[] attr_names,
+            [CCode (array_length = false, array_null_terminated = true)] string[] attr_values
+        ) throws GLib.MarkupError {
+            unowned OdpImportState st = (OdpImportState) ctx.get_user_data ();
+
+            if (ename == "style:page-layout-properties") {
+                double pw = parse_odf_len (markup_attr (attr_names, attr_values, "fo:page-width"), 0.0);
+                double ph = parse_odf_len (markup_attr (attr_names, attr_values, "fo:page-height"), 0.0);
+                if (pw > 0.0 && ph > 0.0) {
+                    st.page_w_cm = pw;
+                    st.page_h_cm = ph;
+                    st.pres.aspect_ratio = aspect_ratio_from_dims (pw, ph);
+                    st.scale = 1500.0 / st.page_h_cm;
+                    st.min_x = st.pres.aspect_ratio.min_x ();
+                }
+            } else if (ename == "style:style") {
+                st.cur_style_name = markup_attr (attr_names, attr_values, "style:name") ?? "";
+                if (st.cur_style_name != "" && !st.styles.has_key (st.cur_style_name)) {
+                    st.styles[st.cur_style_name] = new OdpStyleProps ();
+                }
+            } else if (ename == "style:drawing-page-properties" && st.cur_style_name != "") {
+                string? fc = markup_attr (attr_names, attr_values, "draw:fill-color");
+                if (fc != null && fc.strip () != "") {
+                    st.dp_bg_map[st.cur_style_name] = fc.strip ();
+                }
+            } else if (ename == "style:text-properties" && st.cur_style_name != "") {
+                var sp = st.styles[st.cur_style_name];
+                string? fsz = markup_attr (attr_names, attr_values, "fo:font-size");
+                if (fsz != null && fsz.has_suffix ("pt")) {
+                    double pt = 0.0;
+                    if (double.try_parse (fsz.substring (0, fsz.length - 2).strip (), out pt) && pt > 0.0) {
+                        sp.font_size_pt = ((int) Math.round (pt)).clamp (6, 200);
+                    }
+                }
+                string? fw = markup_attr (attr_names, attr_values, "fo:font-weight");
+                if (fw != null) sp.bold = (fw.down () == "bold" || fw == "700") ? 1 : 0;
+                string? fs = markup_attr (attr_names, attr_values, "fo:font-style");
+                if (fs != null) sp.italic = (fs.down () == "italic" || fs.down () == "oblique") ? 1 : 0;
+                string? col = markup_attr (attr_names, attr_values, "fo:color");
+                if (col != null && col.strip () != "") sp.color = col.strip ();
+                string? ff = markup_attr (attr_names, attr_values, "fo:font-family")
+                    ?? markup_attr (attr_names, attr_values, "style:font-name");
+                if (ff != null && ff.strip () != "") sp.font_family = ff.strip ();
+            } else if (ename == "style:paragraph-properties" && st.cur_style_name != "") {
+                int al = parse_odf_align (markup_attr (attr_names, attr_values, "fo:text-align"));
+                if (al >= 0) st.styles[st.cur_style_name].text_align = al;
+            } else if (ename == "style:graphic-properties" && st.cur_style_name != "") {
+                var sp = st.styles[st.cur_style_name];
+                string? fc = markup_attr (attr_names, attr_values, "draw:fill-color");
+                if (fc != null && fc.strip () != "") sp.fill_color = fc.strip ();
+                string? sc = markup_attr (attr_names, attr_values, "svg:stroke-color");
+                if (sc != null && sc.strip () != "") sp.stroke_color = sc.strip ();
+                double sw = parse_odf_len (markup_attr (attr_names, attr_values, "svg:stroke-width"), 0.0);
+                if (sw > 0.0) sp.stroke_width_cm = sw;
+            } else if (ename == "draw:page") {
+                st.cur_slide = new SlideModel ();
+                string? sname = markup_attr (attr_names, attr_values, "draw:style-name");
+                if (sname != null && st.dp_bg_map.has_key (sname)) {
+                    st.cur_slide.background_color = st.dp_bg_map[sname];
+                } else {
+                    st.cur_slide.background_color = "#FFFFFF";
+                }
+                st.pres.slides.add (st.cur_slide);
+            } else if (ename == "presentation:notes") {
+                st.in_notes = true;
+                st.notes_buf.truncate (0);
+            } else if (ename == "draw:g" && !st.in_notes && st.cur_slide != null) {
+                st.group_stack.add (new OdpGroupCtx ());
+            } else if (ename == "draw:frame" && st.cur_slide != null) {
+                st.in_frame = true;
+                st.fx = parse_odf_len (markup_attr (attr_names, attr_values, "svg:x"), 2.0) * st.scale + st.min_x;
+                st.fy = parse_odf_len (markup_attr (attr_names, attr_values, "svg:y"), 2.0) * st.scale;
+                st.fw = double.max (120.0, parse_odf_len (markup_attr (attr_names, attr_values, "svg:width"), 20.0) * st.scale);
+                st.fh = double.max (60.0, parse_odf_len (markup_attr (attr_names, attr_values, "svg:height"), 6.0) * st.scale);
+                st.f_rot = parse_odf_rotate_deg (markup_attr (attr_names, attr_values, "draw:transform"));
+                st.frame_style = markup_attr (attr_names, attr_values, "draw:style-name") ?? "";
+            } else if (ename == "draw:text-box" && st.in_frame) {
+                st.in_textbox = true;
+                st.text_buf.truncate (0);
+                st.active_text_style = st.frame_style;
+                st.active_align = 0;
+            } else if (ename == "table:table" && st.in_frame && !st.in_notes) {
+                st.in_table = true;
+                st.table_rows = new Gee.ArrayList<Gee.ArrayList<string>> ();
+            } else if (ename == "table:table-row" && st.in_table) {
+                st.cur_row = new Gee.ArrayList<string> ();
+            } else if (ename == "table:table-cell" && st.in_table) {
+                st.in_cell = true;
+                st.cell_buf.truncate (0);
+            } else if (ename == "draw:image" && st.in_frame && !st.in_notes && st.cur_slide != null) {
+                string? href = markup_attr (attr_names, attr_values, "xlink:href");
+                if (href != null) {
+                    string norm = href.strip ();
+                    if (norm.has_prefix ("./")) norm = norm.substring (2);
+                    if (norm.has_prefix ("/")) norm = norm.substring (1);
+                    norm = GLib.Uri.unescape_string (norm) ?? norm;
+                    if (st.zip.map.has_key (norm)) {
+                        string ext = ext_from_name (norm);
+                        var asset = st.pres.assets.add_bytes (st.zip.map[norm], ext);
+                        if (asset != null) {
+                            var img = new CanvasItemModel (CanvasItemType.IMAGE);
+                            img.x = st.fx; img.y = st.fy; img.width = st.fw; img.height = st.fh;
+                            img.rotation_deg = st.f_rot;
+                            img.asset_id = asset.id;
+                            st.add_item (img);
+                        }
+                    }
+                }
+            } else if ((ename == "draw:custom-shape" || ename == "draw:rect" || ename == "draw:ellipse") && !st.in_notes && st.cur_slide != null) {
+                double sx = parse_odf_len (markup_attr (attr_names, attr_values, "svg:x"), 2.0) * st.scale + st.min_x;
+                double sy = parse_odf_len (markup_attr (attr_names, attr_values, "svg:y"), 2.0) * st.scale;
+                double sw = double.max (60.0, parse_odf_len (markup_attr (attr_names, attr_values, "svg:width"), 8.0) * st.scale);
+                double sh = double.max (60.0, parse_odf_len (markup_attr (attr_names, attr_values, "svg:height"), 6.0) * st.scale);
+                string? gs = markup_attr (attr_names, attr_values, "draw:style-name");
+                string? fill = markup_attr (attr_names, attr_values, "draw:fill-color");
+                if ((fill == null || fill == "") && gs != null && st.styles.has_key (gs)) {
+                    fill = st.styles[gs].fill_color;
+                }
+                var shape = new CanvasItemModel (CanvasItemType.SHAPE);
+                shape.x = sx; shape.y = sy; shape.width = sw; shape.height = sh;
+                shape.rotation_deg = parse_odf_rotate_deg (markup_attr (attr_names, attr_values, "draw:transform"));
+                shape.background_color = (fill != null && fill != "") ? fill : "#3584E4";
+                if (gs != null && st.styles.has_key (gs)) {
+                    var sp = st.styles[gs];
+                    if (sp.stroke_color != null) shape.stroke_color = sp.stroke_color;
+                    if (sp.stroke_width_cm > 0.0) shape.stroke_width = sp.stroke_width_cm * st.scale;
+                }
+                if (ename == "draw:ellipse") {
+                    shape.shape_kind = "ellipse";
+                }
+                st.pending_shape = shape;
+                st.shape_text_buf.truncate (0);
+            } else if (ename == "draw:enhanced-geometry" && st.pending_shape != null) {
+                string? dtype = markup_attr (attr_names, attr_values, "draw:type");
+                if (dtype != null) {
+                    string low = dtype.down ();
+                    if (low.contains ("round")) {
+                        st.pending_shape.border_radius = 16;
+                        st.pending_shape.shape_kind = "roundrect";
+                    } else if (low.contains ("ellipse")) {
+                        st.pending_shape.shape_kind = "ellipse";
+                    }
+                }
+            } else if (ename == "text:p" || ename == "text:h") {
+                st.capture_text = true;
+                string? ps = markup_attr (attr_names, attr_values, "text:style-name");
+                if (ps != null && st.styles.has_key (ps)) {
+                    if (st.styles[ps].text_align >= 0) st.active_align = st.styles[ps].text_align;
+                    if (st.active_text_style == "") st.active_text_style = ps;
+                }
+            } else if (ename == "text:span") {
+                string? ts = markup_attr (attr_names, attr_values, "text:style-name");
+                if (ts != null && ts != "" && st.active_text_style == "") {
+                    st.active_text_style = ts;
+                }
+            } else if (ename == "text:line-break") {
+                if (st.in_textbox) st.text_buf.append_c ('\n');
+                else if (st.in_cell) st.cell_buf.append_c ('\n');
+            }
+        }
+
+        private static void odp_text_el (GLib.MarkupParseContext ctx, string text, size_t len) throws GLib.MarkupError {
+            unowned OdpImportState st = (OdpImportState) ctx.get_user_data ();
+            if (!st.capture_text) return;
+            if (st.in_cell) {
+                st.cell_buf.append (text);
+            } else if (st.in_textbox) {
+                st.text_buf.append (text);
+            } else if (st.pending_shape != null) {
+                st.shape_text_buf.append (text);
+            }
+        }
+
+        private static void odp_end_el (GLib.MarkupParseContext ctx, string ename) throws GLib.MarkupError {
+            unowned OdpImportState st = (OdpImportState) ctx.get_user_data ();
+
+            if (ename == "style:style") {
+                st.cur_style_name = "";
+            } else if (ename == "text:p" || ename == "text:h") {
+                st.capture_text = false;
+                if (st.in_cell && st.cell_buf.len > 0) {
+                    st.cell_buf.append_c ('\n');
+                } else if (st.in_textbox && st.text_buf.len > 0) {
+                    st.text_buf.append_c ('\n');
+                } else if (st.pending_shape != null && st.shape_text_buf.len > 0) {
+                    st.shape_text_buf.append_c ('\n');
+                }
+            } else if (ename == "table:table-cell" && st.in_table) {
+                if (st.cur_row != null) {
+                    st.cur_row.add (st.cell_buf.str.strip ());
+                }
+                st.cell_buf.truncate (0);
+                st.in_cell = false;
+            } else if (ename == "table:table-row" && st.in_table) {
+                if (st.table_rows != null && st.cur_row != null && st.cur_row.size > 0) {
+                    st.table_rows.add (st.cur_row);
+                }
+                st.cur_row = null;
+            } else if (ename == "table:table" && st.in_table) {
+                if (st.table_rows != null && st.table_rows.size > 0 && st.cur_slide != null) {
+                    var tbl = new CanvasItemModel (CanvasItemType.TABLE);
+                    tbl.x = st.fx; tbl.y = st.fy; tbl.width = st.fw; tbl.height = st.fh;
+                    tbl.rotation_deg = st.f_rot;
+                    tbl.table_json = table_rows_to_json (st.table_rows);
+                    tbl.color = "#1E1F24";
+                    tbl.font_size = 18;
+                    st.add_item (tbl);
+                }
+                st.in_table = false;
+                st.table_rows = null;
+            } else if (ename == "draw:text-box" && st.in_textbox && st.cur_slide != null) {
+                string body = st.text_buf.str.strip ();
+                if (st.in_notes) {
+                    if (body.length > 0) {
+                        if (st.notes_buf.len > 0) st.notes_buf.append_c ('\n');
+                        st.notes_buf.append (body);
+                    }
+                } else if (body.length > 0) {
+                    var item = new CanvasItemModel (CanvasItemType.TEXT);
+                    item.x = st.fx; item.y = st.fy; item.width = st.fw; item.height = st.fh;
+                    item.rotation_deg = st.f_rot;
+                    item.text = body;
+                    item.color = "#1E1F24";
+                    item.font_size = 24;
+                    item.justification = st.active_align;
+                    if (st.active_text_style != "" && st.styles.has_key (st.active_text_style)) {
+                        var sp = st.styles[st.active_text_style];
+                        if (sp.font_size_pt > 0) item.font_size = sp.font_size_pt;
+                        if (sp.color != null) item.color = sp.color;
+                        if (sp.font_family != null) item.font_family = sp.font_family;
+                        if (sp.text_align >= 0) item.justification = sp.text_align;
+                        if (sp.bold == 1 && sp.italic == 1) item.font_style = "Bold Italic";
+                        else if (sp.bold == 1) item.font_style = "Bold";
+                        else if (sp.italic == 1) item.font_style = "Italic";
+                    }
+                    st.add_item (item);
+                }
+                st.in_textbox = false;
+            } else if (ename == "draw:frame") {
+                st.in_frame = false;
+            } else if (ename == "draw:custom-shape" || ename == "draw:rect" || ename == "draw:ellipse") {
+                if (st.pending_shape != null) {
+                    var shape = st.pending_shape;
+                    st.add_item (shape);
+                    string stxt = st.shape_text_buf.str.strip ();
+                    if (stxt.length > 0) {
+                        var t = new CanvasItemModel (CanvasItemType.TEXT);
+                        t.x = shape.x; t.y = shape.y; t.width = shape.width; t.height = shape.height;
+                        t.text = stxt;
+                        t.color = "#FFFFFF";
+                        t.justification = 1;
+                        st.add_item (t);
+                    }
+                    st.pending_shape = null;
+                    st.shape_text_buf.truncate (0);
+                }
+            } else if (ename == "draw:g") {
+                if (st.group_stack.size > 0) {
+                    var ctx_g = st.group_stack.remove_at (st.group_stack.size - 1);
+                    if (ctx_g.items.size > 0) {
+                        double gx1 = double.MAX, gy1 = double.MAX, gx2 = -double.MAX, gy2 = -double.MAX;
+                        foreach (var ch in ctx_g.items) {
+                            if (ch.x < gx1) gx1 = ch.x;
+                            if (ch.y < gy1) gy1 = ch.y;
+                            if (ch.x + ch.width > gx2) gx2 = ch.x + ch.width;
+                            if (ch.y + ch.height > gy2) gy2 = ch.y + ch.height;
+                        }
+                        var grp = new CanvasItemModel (CanvasItemType.GROUP);
+                        grp.x = gx1; grp.y = gy1;
+                        grp.width = double.max (40.0, gx2 - gx1);
+                        grp.height = double.max (40.0, gy2 - gy1);
+                        foreach (var ch in ctx_g.items) grp.children.add (ch);
+                        st.add_item (grp);
+                    }
+                }
+            } else if (ename == "presentation:notes") {
+                if (st.cur_slide != null && st.notes_buf.len > 0) {
+                    st.cur_slide.notes = st.notes_buf.str.strip ();
+                }
+                st.notes_buf.truncate (0);
+                st.in_notes = false;
+            }
+        }
 
         public static Presentation import_odp (GLib.File file) throws GLib.Error {
             var zip = read_zip_safe (file);
@@ -156,179 +619,150 @@ namespace Belfalas.Services {
             pres.suggested_filename = pres.title + ".belfalas";
             pres.save_file = null;
 
-            double page_w_cm = 28.0;
-            double page_h_cm = 15.75;
-            var dp_bg_map = new Gee.HashMap<string, string> ();
+            var state = new OdpImportState (pres, zip);
+            var parser = GLib.MarkupParser () {
+                start_element = odp_start_el,
+                end_element = odp_end_el,
+                text = odp_text_el
+            };
 
             if (zip.map.has_key ("styles.xml")) {
-                string sxml = bytes_to_string (zip.map["styles.xml"]);
-                int spos = 0;
-                string cur_style_name = "";
-                while (spos < sxml.length) {
-                    int slt = sxml.index_of_char ('<', spos);
-                    if (slt < 0) break;
-                    int sgt = sxml.index_of_char ('>', slt);
-                    if (sgt < 0) break;
-                    string stag = sxml.substring (slt + 1, sgt - slt - 1).strip ();
-                    spos = sgt + 1;
-                    if (stag.has_suffix ("/")) stag = stag.substring (0, stag.length - 1).strip ();
-                    string sname = stag.split (" ")[0];
-                    if (sname == "style:page-layout-properties") {
-                        double pw = parse_odf_len (extract_xml_attr (stag, "fo:page-width"), 0.0);
-                        double ph = parse_odf_len (extract_xml_attr (stag, "fo:page-height"), 0.0);
-                        if (pw > 0.0 && ph > 0.0) {
-                            page_w_cm = pw;
-                            page_h_cm = ph;
-                            pres.aspect_ratio = aspect_ratio_from_dims (pw, ph);
-                        }
-                    } else if (sname == "style:style") {
-                        cur_style_name = extract_xml_attr (stag, "style:name") ?? "";
-                    } else if (sname == "style:drawing-page-properties" && cur_style_name.length > 0) {
-                        string? fc = extract_xml_attr (stag, "draw:fill-color");
-                        if (fc != null && fc.length > 0) {
-                            dp_bg_map[cur_style_name] = fc;
-                        }
-                    }
-                }
+                run_markup (bytes_to_string (zip.map["styles.xml"]), parser, state);
             }
-
-            double scale = 1500.0 / page_h_cm;
-            double min_x = pres.aspect_ratio.min_x ();
-
-            SlideModel? cur_slide = null;
-            double fx = 120.0, fy = 120.0, fw = 800.0, fh = 200.0;
-            bool in_frame = false;
-            bool in_textbox = false;
-            bool in_notes = false;
-            string cur_style_name = "";
-            var text_buf = new StringBuilder ();
-            var notes_buf = new StringBuilder ();
-
-            string xml = bytes_to_string (content_bytes);
-            int pos = 0;
-            int len = xml.length;
-            while (pos < len) {
-                int lt = xml.index_of_char ('<', pos);
-                if (lt < 0) break;
-                if (in_textbox && lt > pos) {
-                    text_buf.append (unescape_xml (xml.substring (pos, lt - pos)));
-                }
-                int gt = xml.index_of_char ('>', lt);
-                if (gt < 0) break;
-                string tag = xml.substring (lt + 1, gt - lt - 1).strip ();
-                pos = gt + 1;
-                if (tag.length == 0 || tag.has_prefix ("?") || tag.has_prefix ("!")) continue;
-
-                bool self_closing = tag.has_suffix ("/");
-                if (self_closing) tag = tag.substring (0, tag.length - 1).strip ();
-
-                if (tag.has_prefix ("/")) {
-                    string ename = tag.substring (1).strip ();
-                    if (ename == "text:p" && in_textbox && text_buf.len > 0) {
-                        text_buf.append_c ('\n');
-                    } else if (ename == "draw:text-box" && in_textbox && cur_slide != null) {
-                        string body = text_buf.str.strip ();
-                        if (in_notes) {
-                            if (body.length > 0) {
-                                if (notes_buf.len > 0) notes_buf.append_c ('\n');
-                                notes_buf.append (body);
-                            }
-                        } else if (body.length > 0) {
-                            var item = new CanvasItemModel (CanvasItemType.TEXT);
-                            item.x = fx; item.y = fy; item.width = fw; item.height = fh;
-                            item.text = body;
-                            item.color = "#1E1F24";
-                            item.font_size = 24;
-                            item.justification = 0;
-                            cur_slide.items.add (item);
-                        }
-                        in_textbox = false;
-                    } else if (ename == "draw:frame") {
-                        in_frame = false;
-                    } else if (ename == "presentation:notes") {
-                        if (cur_slide != null && notes_buf.len > 0) {
-                            cur_slide.notes = notes_buf.str.strip ();
-                        }
-                        notes_buf.truncate (0);
-                        in_notes = false;
-                    }
-                } else {
-                    string ename = tag.split (" ")[0];
-                    if (ename == "style:style") {
-                        cur_style_name = extract_xml_attr (tag, "style:name") ?? "";
-                    } else if (ename == "style:drawing-page-properties" && cur_style_name.length > 0) {
-                        string? fc = extract_xml_attr (tag, "draw:fill-color");
-                        if (fc != null && fc.length > 0) {
-                            dp_bg_map[cur_style_name] = fc;
-                        }
-                    } else if (ename == "draw:page") {
-                        cur_slide = new SlideModel ();
-                        string? sname = extract_xml_attr (tag, "draw:style-name");
-                        if (sname != null && dp_bg_map.has_key (sname)) {
-                            cur_slide.background_color = dp_bg_map[sname];
-                        } else {
-                            cur_slide.background_color = "#FFFFFF";
-                        }
-                        pres.slides.add (cur_slide);
-                    } else if (ename == "presentation:notes") {
-                        if (!self_closing) {
-                            in_notes = true;
-                            notes_buf.truncate (0);
-                        }
-                    } else if (ename == "draw:frame" && cur_slide != null) {
-                        in_frame = true;
-                        fx = parse_odf_len (extract_xml_attr (tag, "svg:x"), 2.0) * scale + min_x;
-                        fy = parse_odf_len (extract_xml_attr (tag, "svg:y"), 2.0) * scale;
-                        fw = double.max (120.0, parse_odf_len (extract_xml_attr (tag, "svg:width"), 20.0) * scale);
-                        fh = double.max (60.0, parse_odf_len (extract_xml_attr (tag, "svg:height"), 6.0) * scale);
-                    } else if (ename == "draw:text-box" && in_frame) {
-                        in_textbox = true;
-                        text_buf.truncate (0);
-                    } else if (ename == "draw:image" && in_frame && !in_notes && cur_slide != null) {
-                        string? href = extract_xml_attr (tag, "xlink:href");
-                        if (href != null) {
-                            string norm = href.strip ();
-                            if (norm.has_prefix ("./")) norm = norm.substring (2);
-                            if (norm.has_prefix ("/")) norm = norm.substring (1);
-                            norm = GLib.Uri.unescape_string (norm) ?? norm;
-                            if (zip.map.has_key (norm)) {
-                                string ext = ext_from_name (norm);
-                                var asset = pres.assets.add_bytes (zip.map[norm], ext);
-                                if (asset != null) {
-                                    var img = new CanvasItemModel (CanvasItemType.IMAGE);
-                                    img.x = fx; img.y = fy; img.width = fw; img.height = fh;
-                                    img.asset_id = asset.id;
-                                    cur_slide.items.add (img);
-                                }
-                            }
-                        }
-                    } else if ((ename == "draw:custom-shape" || ename == "draw:rect") && !in_notes && cur_slide != null) {
-                        double sx = parse_odf_len (extract_xml_attr (tag, "svg:x"), 2.0) * scale + min_x;
-                        double sy = parse_odf_len (extract_xml_attr (tag, "svg:y"), 2.0) * scale;
-                        double sw = double.max (60.0, parse_odf_len (extract_xml_attr (tag, "svg:width"), 8.0) * scale);
-                        double sh = double.max (60.0, parse_odf_len (extract_xml_attr (tag, "svg:height"), 6.0) * scale);
-                        string fill = extract_xml_attr (tag, "draw:fill-color") ?? "#3584E4";
-                        var shape = new CanvasItemModel (CanvasItemType.SHAPE);
-                        shape.x = sx;
-                        shape.y = sy;
-                        shape.width = sw;
-                        shape.height = sh;
-                        shape.background_color = fill;
-                        if (ename == "draw:custom-shape" && tag.contains ("round")) {
-                            shape.border_radius = 16;
-                        }
-                        cur_slide.items.add (shape);
-                    }
-                    if (self_closing && ename == "draw:frame") {
-                        in_frame = false;
-                    }
-                }
-            }
+            run_markup (bytes_to_string (content_bytes), parser, state);
 
             if (pres.slides.size == 0) {
                 pres.slides.add (new SlideModel ());
             }
             return pres;
+        }
+
+        private static string odf_align (int justification) {
+            switch (justification) {
+                case 1: return "center";
+                case 2: return "end";
+                case 3: return "justify";
+                default: return "start";
+            }
+        }
+
+        private static void append_odp_item (
+            CanvasItemModel item,
+            Presentation pres,
+            double min_x,
+            double scale,
+            ref int style_counter,
+            StringBuilder auto_styles,
+            StringBuilder body_xml,
+            Gee.HashMap<string, GLib.Bytes> entries,
+            Gee.ArrayList<string> order,
+            StringBuilder manifest
+        ) {
+            double x_cm = (item.x - min_x) / scale;
+            double y_cm = item.y / scale;
+            double w_cm = double.max (1.5, item.width / scale);
+            double h_cm = double.max (1.0, item.height / scale);
+
+            if (item.item_type == CanvasItemType.GROUP) {
+                body_xml.append ("<draw:g>\n");
+                foreach (var child in item.children) {
+                    append_odp_item (child, pres, min_x, scale, ref style_counter, auto_styles, body_xml, entries, order, manifest);
+                }
+                body_xml.append ("</draw:g>\n");
+                return;
+            }
+
+            if (item.item_type == CanvasItemType.TEXT || item.item_type == CanvasItemType.EQUATION) {
+                string txt = (item.item_type == CanvasItemType.EQUATION && item.latex_source.strip () != "")
+                    ? item.latex_source
+                    : item.text;
+                string p_style = "P%d".printf (item.justification.clamp (0, 3));
+                string t_style = "T%d".printf (++style_counter);
+                string fstyle = item.font_style.down ();
+                string fw = fstyle.contains ("bold") ? "bold" : "normal";
+                string fs = (fstyle.contains ("italic") || fstyle.contains ("oblique") || item.item_type == CanvasItemType.EQUATION) ? "italic" : "normal";
+                string col = "#" + hex6 (item.color, "1E1F24");
+                string ff = GLib.Markup.escape_text (item.font_family.length > 0 ? item.font_family : "Sans");
+                int fsz = item.font_size.clamp (6, 200);
+                auto_styles.append_printf (
+                    "<style:style style:name=\"%s\" style:family=\"text\"><style:text-properties fo:font-size=\"%dpt\" fo:font-weight=\"%s\" fo:font-style=\"%s\" fo:color=\"%s\" fo:font-family=\"%s\"/></style:style>\n",
+                    t_style, fsz, fw, fs, col, ff
+                );
+
+                var paras = new StringBuilder ();
+                string[] lines = txt.split ("\n");
+                foreach (string line in lines) {
+                    paras.append_printf (
+                        "<text:p text:style-name=\"%s\"><text:span text:style-name=\"%s\">%s</text:span></text:p>",
+                        p_style, t_style, GLib.Markup.escape_text (line)
+                    );
+                }
+                if (lines.length == 0) {
+                    paras.append_printf ("<text:p text:style-name=\"%s\"><text:span text:style-name=\"%s\"></text:span></text:p>", p_style, t_style);
+                }
+                body_xml.append_printf (
+                    "<draw:frame svg:x=\"%.2fcm\" svg:y=\"%.2fcm\" svg:width=\"%.2fcm\" svg:height=\"%.2fcm\"><draw:text-box>%s</draw:text-box></draw:frame>\n",
+                    x_cm, y_cm, w_cm, h_cm, paras.str
+                );
+            } else if (item.item_type == CanvasItemType.TABLE) {
+                var rows = parse_table_json_rows (item);
+                if (rows.size > 0) {
+                    int ncols = 1;
+                    foreach (var r in rows) { if (r.size > ncols) ncols = r.size; }
+                    var tbl_xml = new StringBuilder ();
+                    tbl_xml.append ("<table:table>");
+                    for (int c = 0; c < ncols; c++) {
+                        tbl_xml.append ("<table:table-column/>");
+                    }
+                    foreach (var r in rows) {
+                        tbl_xml.append ("<table:table-row>");
+                        for (int c = 0; c < ncols; c++) {
+                            string val = (c < r.size) ? r[c] : "";
+                            tbl_xml.append_printf ("<table:table-cell><text:p>%s</text:p></table:table-cell>", GLib.Markup.escape_text (val));
+                        }
+                        tbl_xml.append ("</table:table-row>");
+                    }
+                    tbl_xml.append ("</table:table>");
+                    body_xml.append_printf (
+                        "<draw:frame svg:x=\"%.2fcm\" svg:y=\"%.2fcm\" svg:width=\"%.2fcm\" svg:height=\"%.2fcm\">%s</draw:frame>\n",
+                        x_cm, y_cm, w_cm, h_cm, tbl_xml.str
+                    );
+                }
+            } else if (item.item_type == CanvasItemType.SHAPE) {
+                string fill_hex = "#" + hex6 (item.background_color, "3584E4");
+                string g_style = "G%d".printf (++style_counter);
+                string stroke_attr = (item.stroke_width > 0.0 && item.stroke_color.strip () != "")
+                    ? " draw:stroke=\"solid\" svg:stroke-color=\"#%s\" svg:stroke-width=\"%.2fcm\"".printf (hex6 (item.stroke_color, "1E1F24"), item.stroke_width / scale)
+                    : " draw:stroke=\"none\"";
+                auto_styles.append_printf (
+                    "<style:style style:name=\"%s\" style:family=\"graphic\"><style:graphic-properties draw:fill=\"solid\" draw:fill-color=\"%s\"%s/></style:style>\n",
+                    g_style, fill_hex, stroke_attr
+                );
+                string kind = item.shape_kind.strip ().down ();
+                string dtype = (kind == "ellipse" || kind == "circle") ? "ellipse"
+                    : (item.border_radius > 0 || kind == "roundrect") ? "round-rectangle"
+                    : "rectangle";
+                body_xml.append_printf (
+                    "<draw:custom-shape draw:style-name=\"%s\" svg:x=\"%.2fcm\" svg:y=\"%.2fcm\" svg:width=\"%.2fcm\" svg:height=\"%.2fcm\" draw:fill=\"solid\" draw:fill-color=\"%s\"><draw:enhanced-geometry draw:type=\"%s\"/></draw:custom-shape>\n",
+                    g_style, x_cm, y_cm, w_cm, h_cm, fill_hex, dtype
+                );
+            } else if (item.item_type == CanvasItemType.IMAGE) {
+                var asset = pres.assets.get_by_id (item.asset_id);
+                if (asset != null) {
+                    string pic_path = "Pictures/" + asset.filename;
+                    string esc_pic = GLib.Markup.escape_text (pic_path);
+                    string esc_mime = GLib.Markup.escape_text (asset.mime_type);
+                    if (!entries.has_key (pic_path)) {
+                        order.add (pic_path);
+                        entries[pic_path] = asset.data;
+                        manifest.append_printf ("  <manifest:file-entry manifest:full-path=\"%s\" manifest:media-type=\"%s\"/>\n", esc_pic, esc_mime);
+                    }
+                    body_xml.append_printf (
+                        "<draw:frame svg:x=\"%.2fcm\" svg:y=\"%.2fcm\" svg:width=\"%.2fcm\" svg:height=\"%.2fcm\"><draw:image xlink:href=\"%s\" xlink:type=\"simple\"/></draw:frame>\n",
+                        x_cm, y_cm, w_cm, h_cm, esc_pic
+                    );
+                }
+            }
         }
 
         public static void export_odp (Presentation pres, GLib.File dest) throws GLib.Error {
@@ -352,7 +786,14 @@ namespace Belfalas.Services {
             double min_x = pres.aspect_ratio.min_x ();
 
             var auto_styles = new StringBuilder ();
+            for (int a = 0; a <= 3; a++) {
+                auto_styles.append_printf (
+                    "<style:style style:name=\"P%d\" style:family=\"paragraph\"><style:paragraph-properties fo:text-align=\"%s\"/></style:style>\n",
+                    a, odf_align (a)
+                );
+            }
             var body_xml = new StringBuilder ();
+            int style_counter = 0;
 
             if (pres.engine == EngineKind.CANVAS) {
                 for (int i = 0; i < pres.slides.size; i++) {
@@ -361,33 +802,7 @@ namespace Belfalas.Services {
                     auto_styles.append_printf ("<style:style style:name=\"dp%d\" style:family=\"drawing-page\"><style:drawing-page-properties draw:fill=\"solid\" draw:fill-color=\"%s\"/></style:style>\n", i + 1, bg_hex);
                     body_xml.append_printf ("<draw:page draw:name=\"Slide%d\" draw:style-name=\"dp%d\" draw:master-page-name=\"Default\">\n", i + 1, i + 1);
                     foreach (var item in slide.items) {
-                        double x_cm = (item.x - min_x) / scale;
-                        double y_cm = item.y / scale;
-                        double w_cm = double.max (1.5, item.width / scale);
-                        double h_cm = double.max (1.0, item.height / scale);
-                        if (item.item_type == CanvasItemType.TEXT) {
-                            body_xml.append_printf ("<draw:frame svg:x=\"%.2fcm\" svg:y=\"%.2fcm\" svg:width=\"%.2fcm\" svg:height=\"%.2fcm\"><draw:text-box><text:p>%s</text:p></draw:text-box></draw:frame>\n",
-                                x_cm, y_cm, w_cm, h_cm, GLib.Markup.escape_text (item.text));
-                        } else if (item.item_type == CanvasItemType.SHAPE) {
-                            string fill_hex = "#" + hex6 (item.background_color, "3584E4");
-                            string dtype = (item.border_radius > 0) ? "round-rectangle" : "rectangle";
-                            body_xml.append_printf ("<draw:custom-shape svg:x=\"%.2fcm\" svg:y=\"%.2fcm\" svg:width=\"%.2fcm\" svg:height=\"%.2fcm\" draw:fill=\"solid\" draw:fill-color=\"%s\"><draw:enhanced-geometry draw:type=\"%s\"/></draw:custom-shape>\n",
-                                x_cm, y_cm, w_cm, h_cm, fill_hex, dtype);
-                        } else if (item.item_type == CanvasItemType.IMAGE) {
-                            var asset = pres.assets.get_by_id (item.asset_id);
-                            if (asset != null) {
-                                string pic_path = "Pictures/" + asset.filename;
-                                string esc_pic = GLib.Markup.escape_text (pic_path);
-                                string esc_mime = GLib.Markup.escape_text (asset.mime_type);
-                                if (!entries.has_key (pic_path)) {
-                                    order.add (pic_path);
-                                    entries[pic_path] = asset.data;
-                                    manifest.append_printf ("  <manifest:file-entry manifest:full-path=\"%s\" manifest:media-type=\"%s\"/>\n", esc_pic, esc_mime);
-                                }
-                                body_xml.append_printf ("<draw:frame svg:x=\"%.2fcm\" svg:y=\"%.2fcm\" svg:width=\"%.2fcm\" svg:height=\"%.2fcm\"><draw:image xlink:href=\"%s\" xlink:type=\"simple\"/></draw:frame>\n",
-                                    x_cm, y_cm, w_cm, h_cm, esc_pic);
-                            }
-                        }
+                        append_odp_item (item, pres, min_x, scale, ref style_counter, auto_styles, body_xml, entries, order, manifest);
                     }
                     if (slide.notes.strip ().length > 0) {
                         body_xml.append_printf ("<presentation:notes><draw:frame svg:x=\"2cm\" svg:y=\"12cm\" svg:width=\"17cm\" svg:height=\"10cm\"><draw:text-box><text:p>%s</text:p></draw:text-box></draw:frame></presentation:notes>\n",
@@ -396,13 +811,40 @@ namespace Belfalas.Services {
                     body_xml.append ("</draw:page>\n");
                 }
             } else {
-                body_xml.append_printf ("<draw:page draw:name=\"Slide1\" draw:master-page-name=\"Default\"><draw:frame svg:x=\"2cm\" svg:y=\"2cm\" svg:width=\"24cm\" svg:height=\"12cm\"><draw:text-box><text:p>%s</text:p></draw:text-box></draw:frame></draw:page>\n",
-                    GLib.Markup.escape_text (pres.title));
+                var text_slides = extract_slides_text (pres);
+                string t_title = "T%d".printf (++style_counter);
+                string t_body = "T%d".printf (++style_counter);
+                auto_styles.append_printf ("<style:style style:name=\"%s\" style:family=\"text\"><style:text-properties fo:font-size=\"32pt\" fo:font-weight=\"bold\" fo:color=\"#1E1F24\"/></style:style>\n", t_title);
+                auto_styles.append_printf ("<style:style style:name=\"%s\" style:family=\"text\"><style:text-properties fo:font-size=\"18pt\" fo:color=\"#2E3440\"/></style:style>\n", t_body);
+
+                for (int i = 0; i < text_slides.size; i++) {
+                    var blocks = text_slides[i];
+                    auto_styles.append_printf ("<style:style style:name=\"dp%d\" style:family=\"drawing-page\"><style:drawing-page-properties draw:fill=\"solid\" draw:fill-color=\"#FFFFFF\"/></style:style>\n", i + 1);
+                    body_xml.append_printf ("<draw:page draw:name=\"Slide%d\" draw:style-name=\"dp%d\" draw:master-page-name=\"Default\">\n", i + 1, i + 1);
+                    double cur_y_cm = 1.6;
+                    for (int b = 0; b < blocks.size; b++) {
+                        string blk = blocks[b].strip ();
+                        if (blk.length == 0) continue;
+                        string ts = (b == 0) ? t_title : t_body;
+                        double box_h = (b == 0) ? 2.6 : double.max (3.0, page_h_cm - cur_y_cm - 1.5);
+                        var paras = new StringBuilder ();
+                        foreach (string line in blk.split ("\n")) {
+                            paras.append_printf ("<text:p text:style-name=\"P0\"><text:span text:style-name=\"%s\">%s</text:span></text:p>",
+                                ts, GLib.Markup.escape_text (line));
+                        }
+                        body_xml.append_printf (
+                            "<draw:frame svg:x=\"1.8cm\" svg:y=\"%.2fcm\" svg:width=\"%.2fcm\" svg:height=\"%.2fcm\"><draw:text-box>%s</draw:text-box></draw:frame>\n",
+                            cur_y_cm, page_w_cm - 3.6, box_h, paras.str
+                        );
+                        cur_y_cm += box_h + 0.6;
+                    }
+                    body_xml.append ("</draw:page>\n");
+                }
             }
 
             var content = new StringBuilder ();
             content.append ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-            content.append ("<office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:presentation=\"urn:oasis:names:tc:opendocument:xmlns:presentation:1.0\" office:version=\"1.2\">\n");
+            content.append ("<office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\" xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:presentation=\"urn:oasis:names:tc:opendocument:xmlns:presentation:1.0\" office:version=\"1.2\">\n");
             content.append ("<office:automatic-styles>\n").append (auto_styles.str).append ("</office:automatic-styles>\n");
             content.append ("<office:body><office:presentation>\n").append (body_xml.str);
             content.append ("</office:presentation></office:body></office:document-content>\n");
@@ -426,6 +868,642 @@ namespace Belfalas.Services {
 
         // ==================== PPTX IMPORT & EXPORT ====================
 
+        private class PptxPresSizeState : GLib.Object {
+            public double emu_w = 12192000.0;
+            public double emu_h = 6858000.0;
+            public bool found = false;
+        }
+
+        private static void pptx_pres_start_el (
+            GLib.MarkupParseContext ctx,
+            string ename,
+            [CCode (array_length = false, array_null_terminated = true)] string[] attr_names,
+            [CCode (array_length = false, array_null_terminated = true)] string[] attr_values
+        ) throws GLib.MarkupError {
+            unowned PptxPresSizeState st = (PptxPresSizeState) ctx.get_user_data ();
+            if (ename == "p:sldSz") {
+                string? scx = markup_attr (attr_names, attr_values, "cx");
+                string? scy = markup_attr (attr_names, attr_values, "cy");
+                int64 cx_val = 0, cy_val = 0;
+                if (scx != null && scy != null && int64.try_parse (scx, out cx_val) && int64.try_parse (scy, out cy_val) && cx_val > 0 && cy_val > 0) {
+                    st.emu_w = (double) cx_val;
+                    st.emu_h = (double) cy_val;
+                    st.found = true;
+                }
+            }
+        }
+
+        private class PptxThemeState : GLib.Object {
+            public Gee.HashMap<string, string> colors = new Gee.HashMap<string, string> ();
+            public string major_font = "Sans";
+            public string minor_font = "Sans";
+            public string cur_slot = "";
+            public string font_section = "";
+        }
+
+        private static void pptx_theme_start_el (
+            GLib.MarkupParseContext ctx,
+            string ename,
+            [CCode (array_length = false, array_null_terminated = true)] string[] attr_names,
+            [CCode (array_length = false, array_null_terminated = true)] string[] attr_values
+        ) throws GLib.MarkupError {
+            unowned PptxThemeState st = (PptxThemeState) ctx.get_user_data ();
+            switch (ename) {
+                case "a:dk1": case "a:lt1": case "a:dk2": case "a:lt2":
+                case "a:accent1": case "a:accent2": case "a:accent3":
+                case "a:accent4": case "a:accent5": case "a:accent6":
+                case "a:hlink": case "a:folHlink":
+                    st.cur_slot = ename.substring (2);
+                    break;
+                case "a:srgbClr":
+                    if (st.cur_slot != "") {
+                        string? v = markup_attr (attr_names, attr_values, "val");
+                        if (v != null && v.length >= 6) {
+                            st.colors[st.cur_slot] = v.substring (0, 6).up ();
+                        }
+                    }
+                    break;
+                case "a:sysClr":
+                    if (st.cur_slot != "" && !st.colors.has_key (st.cur_slot)) {
+                        string? v = markup_attr (attr_names, attr_values, "lastClr");
+                        if (v != null && v.length >= 6) {
+                            st.colors[st.cur_slot] = v.substring (0, 6).up ();
+                        }
+                    }
+                    break;
+                case "a:majorFont":
+                    st.font_section = "major";
+                    break;
+                case "a:minorFont":
+                    st.font_section = "minor";
+                    break;
+                case "a:latin":
+                    string? tf = markup_attr (attr_names, attr_values, "typeface");
+                    if (tf != null && tf.strip () != "") {
+                        if (st.font_section == "major") st.major_font = tf.strip ();
+                        else if (st.font_section == "minor") st.minor_font = tf.strip ();
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        private static void pptx_theme_end_el (GLib.MarkupParseContext ctx, string ename) throws GLib.MarkupError {
+            unowned PptxThemeState st = (PptxThemeState) ctx.get_user_data ();
+            if (ename == "a:majorFont" || ename == "a:minorFont") {
+                st.font_section = "";
+            } else if (ename.has_prefix ("a:") && ename.substring (2) == st.cur_slot) {
+                st.cur_slot = "";
+            }
+        }
+
+        private class PptxRelsState : GLib.Object {
+            public string base_dir;
+            public Gee.HashMap<string, string> rels_map = new Gee.HashMap<string, string> ();
+            public string? notes_target = null;
+            public string? layout_target = null;
+            public string? master_target = null;
+
+            public PptxRelsState (string base_dir) {
+                this.base_dir = base_dir;
+            }
+        }
+
+        private static string resolve_pptx_rel_target (string base_dir, string raw_target) {
+            string resolved = GLib.Uri.unescape_string (raw_target) ?? raw_target;
+            if (resolved.has_prefix ("/")) {
+                return resolved.substring (1);
+            }
+            if (resolved.has_prefix ("../")) {
+                string parent = Path.get_dirname (base_dir);
+                while (resolved.has_prefix ("../")) {
+                    resolved = resolved.substring (3);
+                    parent = (parent == "." || parent == "ppt") ? "ppt" : Path.get_dirname (parent);
+                }
+                return (parent == "." || parent == "") ? resolved : (parent + "/" + resolved);
+            }
+            if (resolved.has_prefix ("ppt/")) return resolved;
+            return base_dir + "/" + resolved;
+        }
+
+        private static void pptx_rels_start_el (
+            GLib.MarkupParseContext ctx,
+            string ename,
+            [CCode (array_length = false, array_null_terminated = true)] string[] attr_names,
+            [CCode (array_length = false, array_null_terminated = true)] string[] attr_values
+        ) throws GLib.MarkupError {
+            unowned PptxRelsState st = (PptxRelsState) ctx.get_user_data ();
+            if (ename != "Relationship") return;
+            string? rid = markup_attr (attr_names, attr_values, "Id");
+            string? target = markup_attr (attr_names, attr_values, "Target");
+            string? rtype = markup_attr (attr_names, attr_values, "Type");
+            if (rid == null || target == null) return;
+            string resolved = resolve_pptx_rel_target (st.base_dir, target);
+            st.rels_map[rid] = resolved;
+            if ((rtype != null && rtype.contains ("notesSlide")) || resolved.contains ("notesSlides/")) {
+                st.notes_target = resolved;
+            } else if ((rtype != null && rtype.contains ("slideLayout")) || resolved.contains ("slideLayouts/")) {
+                st.layout_target = resolved;
+            } else if ((rtype != null && rtype.contains ("slideMaster")) || resolved.contains ("slideMasters/")) {
+                st.master_target = resolved;
+            }
+        }
+
+        private class PptxGroupFrame : GLib.Object {
+            public int64 off_x = 0;
+            public int64 off_y = 0;
+            public int64 ext_cx = 0;
+            public int64 ext_cy = 0;
+            public int64 ch_off_x = 0;
+            public int64 ch_off_y = 0;
+            public int64 ch_ext_cx = 0;
+            public int64 ch_ext_cy = 0;
+            public double rot_deg = 0.0;
+            public Gee.ArrayList<CanvasItemModel> items = new Gee.ArrayList<CanvasItemModel> ();
+        }
+
+        private class PptxSlideState : GLib.Object {
+            public Presentation pres;
+            public ZipEntries zip;
+            public Gee.HashMap<string, string> rels_map;
+            public Gee.HashMap<string, string> theme_colors;
+            public string major_font;
+            public string minor_font;
+            public double emu_scale;
+            public string c_sld_name = "";
+            public string? bg_hex = null;
+            public Gee.ArrayList<CanvasItemModel> items = new Gee.ArrayList<CanvasItemModel> ();
+            public Gee.ArrayList<PptxGroupFrame> group_stack = new Gee.ArrayList<PptxGroupFrame> ();
+
+            public bool in_bg = false;
+            public bool in_grp_sp_pr = false;
+            public bool in_sp_pr = false;
+            public bool in_ln = false;
+            public bool in_txbody = false;
+            public bool in_rpr = false;
+            public bool in_t = false;
+            public bool in_tbl = false;
+            public bool in_gf_xfrm = false;
+            public int shape_idx = 0;
+            public bool is_placeholder = false;
+
+            public bool has_xfrm = false;
+            public int64 xfrm_x = 0;
+            public int64 xfrm_y = 0;
+            public int64 xfrm_cx = 0;
+            public int64 xfrm_cy = 0;
+            public double rot_deg = 0.0;
+            public string prst_geom = "rect";
+            public string? pic_embed_id = null;
+            public string? fill_hex = null;
+            public string? stroke_hex = null;
+            public double stroke_px = 0.0;
+            public string? text_color_hex = null;
+            public int text_font_pt = 0;
+            public int text_bold = -1;
+            public int text_italic = -1;
+            public string? text_font_family = null;
+            public int text_align = 0;
+            public StringBuilder cur_text = new StringBuilder ();
+            public Gee.ArrayList<Gee.ArrayList<string>>? table_rows = null;
+            public Gee.ArrayList<string>? cur_row = null;
+            public StringBuilder cell_text = new StringBuilder ();
+
+            public PptxSlideState (
+                Presentation pres,
+                ZipEntries zip,
+                Gee.HashMap<string, string> rels_map,
+                Gee.HashMap<string, string> theme_colors,
+                string major_font,
+                string minor_font,
+                double emu_scale
+            ) {
+                this.pres = pres;
+                this.zip = zip;
+                this.rels_map = rels_map;
+                this.theme_colors = theme_colors;
+                this.major_font = major_font;
+                this.minor_font = minor_font;
+                this.emu_scale = emu_scale;
+            }
+
+            public void add_item (CanvasItemModel item) {
+                if (group_stack.size > 0) {
+                    group_stack[group_stack.size - 1].items.add (item);
+                } else {
+                    items.add (item);
+                }
+            }
+
+            public string? resolve_scheme_color (string? scheme_name) {
+                if (scheme_name == null) return null;
+                string key = scheme_name.strip ();
+                if (theme_colors.has_key (key)) return theme_colors[key];
+                if (key == "tx1" && theme_colors.has_key ("dk1")) return theme_colors["dk1"];
+                if (key == "bg1" && theme_colors.has_key ("lt1")) return theme_colors["lt1"];
+                if (key == "tx2" && theme_colors.has_key ("dk2")) return theme_colors["dk2"];
+                if (key == "bg2" && theme_colors.has_key ("lt2")) return theme_colors["lt2"];
+                return null;
+            }
+
+            public void reset_shape () {
+                cur_text.truncate (0);
+                has_xfrm = false;
+                xfrm_x = 0; xfrm_y = 0; xfrm_cx = 0; xfrm_cy = 0;
+                rot_deg = 0.0;
+                prst_geom = "rect";
+                pic_embed_id = null;
+                fill_hex = null;
+                stroke_hex = null;
+                stroke_px = 0.0;
+                text_color_hex = null;
+                text_font_pt = 0;
+                text_bold = -1;
+                text_italic = -1;
+                text_font_family = null;
+                text_align = 0;
+                in_txbody = false;
+                in_sp_pr = false;
+                in_ln = false;
+                is_placeholder = false;
+            }
+        }
+
+        private static string map_pptx_prst_geom (string? prst) {
+            if (prst == null) return "rect";
+            switch (prst.strip ()) {
+                case "ellipse": return "ellipse";
+                case "roundRect": return "roundrect";
+                case "triangle":
+                case "rtTriangle": return "triangle";
+                case "diamond": return "diamond";
+                case "rightArrow": return "arrow";
+                case "star5":
+                case "star4":
+                case "star6": return "star";
+                case "line":
+                case "straightConnector1": return "line";
+                default: return "rect";
+            }
+        }
+
+        private static int map_pptx_align (string? algn) {
+            if (algn == null) return 0;
+            switch (algn.strip ()) {
+                case "ctr": return 1;
+                case "r": return 2;
+                case "just": return 3;
+                default: return 0;
+            }
+        }
+
+        private static void transform_group_item_recursive (
+            CanvasItemModel item,
+            double ox,
+            double oy,
+            double ch_ox,
+            double ch_oy,
+            double sx,
+            double sy
+        ) {
+            item.x = ox + (item.x - ch_ox) * sx;
+            item.y = oy + (item.y - ch_oy) * sy;
+            item.width = double.max (10.0, item.width * sx);
+            item.height = double.max (10.0, item.height * sy);
+            foreach (var child in item.children) {
+                transform_group_item_recursive (child, ox, oy, ch_ox, ch_oy, sx, sy);
+            }
+        }
+
+        private static void shift_item_x_recursive (CanvasItemModel item, double dx) {
+            item.x += dx;
+            foreach (var child in item.children) {
+                shift_item_x_recursive (child, dx);
+            }
+        }
+
+        private static void pptx_slide_start_el (
+            GLib.MarkupParseContext ctx,
+            string ename,
+            [CCode (array_length = false, array_null_terminated = true)] string[] attr_names,
+            [CCode (array_length = false, array_null_terminated = true)] string[] attr_values
+        ) throws GLib.MarkupError {
+            unowned PptxSlideState st = (PptxSlideState) ctx.get_user_data ();
+
+            if (ename == "p:cSld") {
+                string? nm = markup_attr (attr_names, attr_values, "name");
+                if (nm != null && nm.strip () != "") st.c_sld_name = nm.strip ();
+            } else if (ename == "p:bg") {
+                st.in_bg = true;
+            } else if (ename == "p:grpSp") {
+                st.group_stack.add (new PptxGroupFrame ());
+            } else if (ename == "p:grpSpPr") {
+                st.in_grp_sp_pr = true;
+            } else if (ename == "p:sp" || ename == "p:pic" || ename == "p:graphicFrame") {
+                st.reset_shape ();
+            } else if (ename == "p:ph") {
+                st.is_placeholder = true;
+            } else if (ename == "p:spPr") {
+                st.in_sp_pr = true;
+            } else if (ename == "p:xfrm") {
+                st.in_gf_xfrm = true;
+                string? rot_s = markup_attr (attr_names, attr_values, "rot");
+                int64 rot_val = 0;
+                if (rot_s != null && int64.try_parse (rot_s, out rot_val)) {
+                    st.rot_deg = (double) rot_val / 60000.0;
+                }
+            } else if (ename == "a:xfrm") {
+                string? rot_s = markup_attr (attr_names, attr_values, "rot");
+                int64 rot_val = 0;
+                if (rot_s != null && int64.try_parse (rot_s, out rot_val)) {
+                    if (st.in_grp_sp_pr && st.group_stack.size > 0) {
+                        st.group_stack[st.group_stack.size - 1].rot_deg = (double) rot_val / 60000.0;
+                    } else {
+                        st.rot_deg = (double) rot_val / 60000.0;
+                    }
+                }
+            } else if (ename == "a:ln" && st.in_sp_pr) {
+                st.in_ln = true;
+                string? w_s = markup_attr (attr_names, attr_values, "w");
+                int64 w_emu = 0;
+                if (w_s != null && int64.try_parse (w_s, out w_emu) && w_emu > 0) {
+                    st.stroke_px = double.max (1.0, (double) w_emu * st.emu_scale);
+                } else {
+                    st.stroke_px = 2.0;
+                }
+            } else if (ename == "a:prstGeom") {
+                st.prst_geom = map_pptx_prst_geom (markup_attr (attr_names, attr_values, "prst"));
+            } else if (ename == "a:tbl") {
+                st.in_tbl = true;
+                st.table_rows = new Gee.ArrayList<Gee.ArrayList<string>> ();
+            } else if (ename == "a:tr" && st.in_tbl) {
+                st.cur_row = new Gee.ArrayList<string> ();
+            } else if (ename == "a:tc" && st.in_tbl) {
+                st.cell_text.truncate (0);
+            } else if (ename == "p:txBody") {
+                st.in_txbody = true;
+            } else if (ename == "a:pPr" && st.in_txbody) {
+                string? algn = markup_attr (attr_names, attr_values, "algn");
+                if (algn != null) st.text_align = map_pptx_align (algn);
+            } else if (ename == "a:rPr" && (st.in_txbody || st.in_tbl)) {
+                st.in_rpr = true;
+                string? sz_attr = markup_attr (attr_names, attr_values, "sz");
+                int sz_val = 0;
+                if (sz_attr != null && int.try_parse (sz_attr, out sz_val) && sz_val >= 400 && st.text_font_pt == 0) {
+                    st.text_font_pt = (sz_val / 100).clamp (6, 200);
+                }
+                string? b_attr = markup_attr (attr_names, attr_values, "b");
+                if (b_attr != null && st.text_bold < 0) st.text_bold = (b_attr == "1" || b_attr == "true") ? 1 : 0;
+                string? i_attr = markup_attr (attr_names, attr_values, "i");
+                if (i_attr != null && st.text_italic < 0) st.text_italic = (i_attr == "1" || i_attr == "true") ? 1 : 0;
+            } else if (ename == "a:latin" && st.in_rpr && st.text_font_family == null) {
+                string? tf = markup_attr (attr_names, attr_values, "typeface");
+                if (tf != null && tf.strip () != "") {
+                    string t = tf.strip ();
+                    if (t == "+mj-lt") t = st.major_font;
+                    else if (t == "+mn-lt") t = st.minor_font;
+                    st.text_font_family = t;
+                }
+            } else if (ename == "a:t") {
+                st.in_t = true;
+            } else if (ename == "a:br" && (st.in_txbody || st.in_tbl)) {
+                if (st.in_tbl) st.cell_text.append_c ('\n');
+                else st.cur_text.append_c ('\n');
+            } else if (ename == "a:off") {
+                string? ax = markup_attr (attr_names, attr_values, "x");
+                string? ay = markup_attr (attr_names, attr_values, "y");
+                int64 vx = 0, vy = 0;
+                if (ax != null) int64.try_parse (ax, out vx);
+                if (ay != null) int64.try_parse (ay, out vy);
+                if (st.in_grp_sp_pr && st.group_stack.size > 0) {
+                    st.group_stack[st.group_stack.size - 1].off_x = vx;
+                    st.group_stack[st.group_stack.size - 1].off_y = vy;
+                } else {
+                    st.xfrm_x = vx;
+                    st.xfrm_y = vy;
+                    st.has_xfrm = true;
+                }
+            } else if (ename == "a:ext") {
+                string? acx = markup_attr (attr_names, attr_values, "cx");
+                string? acy = markup_attr (attr_names, attr_values, "cy");
+                int64 vcx = 0, vcy = 0;
+                if (acx != null) int64.try_parse (acx, out vcx);
+                if (acy != null) int64.try_parse (acy, out vcy);
+                if (st.in_grp_sp_pr && st.group_stack.size > 0) {
+                    st.group_stack[st.group_stack.size - 1].ext_cx = vcx;
+                    st.group_stack[st.group_stack.size - 1].ext_cy = vcy;
+                } else if (st.in_sp_pr || st.in_gf_xfrm) {
+                    st.xfrm_cx = vcx;
+                    st.xfrm_cy = vcy;
+                    st.has_xfrm = true;
+                }
+            } else if (ename == "a:chOff" && st.in_grp_sp_pr && st.group_stack.size > 0) {
+                string? ax = markup_attr (attr_names, attr_values, "x");
+                string? ay = markup_attr (attr_names, attr_values, "y");
+                if (ax != null) int64.try_parse (ax, out st.group_stack[st.group_stack.size - 1].ch_off_x);
+                if (ay != null) int64.try_parse (ay, out st.group_stack[st.group_stack.size - 1].ch_off_y);
+            } else if (ename == "a:chExt" && st.in_grp_sp_pr && st.group_stack.size > 0) {
+                string? acx = markup_attr (attr_names, attr_values, "cx");
+                string? acy = markup_attr (attr_names, attr_values, "cy");
+                if (acx != null) int64.try_parse (acx, out st.group_stack[st.group_stack.size - 1].ch_ext_cx);
+                if (acy != null) int64.try_parse (acy, out st.group_stack[st.group_stack.size - 1].ch_ext_cy);
+            } else if (ename == "a:blip") {
+                st.pic_embed_id = markup_attr (attr_names, attr_values, "r:embed");
+            } else if (ename == "a:srgbClr" || ename == "a:schemeClr") {
+                string? val = (ename == "a:srgbClr")
+                    ? markup_attr (attr_names, attr_values, "val")
+                    : st.resolve_scheme_color (markup_attr (attr_names, attr_values, "val"));
+                if (val != null && val.length >= 6) {
+                    string hex = val.substring (0, 6).up ();
+                    if (st.in_bg) {
+                        st.bg_hex = "#" + hex;
+                    } else if (st.in_rpr || st.in_txbody || st.in_tbl) {
+                        if (st.text_color_hex == null) st.text_color_hex = hex;
+                    } else if (st.in_ln) {
+                        if (st.stroke_hex == null) st.stroke_hex = hex;
+                    } else if (st.in_sp_pr && st.fill_hex == null) {
+                        st.fill_hex = hex;
+                    }
+                }
+            }
+        }
+
+        private static void pptx_slide_text_el (GLib.MarkupParseContext ctx, string text, size_t len) throws GLib.MarkupError {
+            unowned PptxSlideState st = (PptxSlideState) ctx.get_user_data ();
+            if (!st.in_t) return;
+            if (st.in_tbl) {
+                st.cell_text.append (text);
+            } else {
+                st.cur_text.append (text);
+            }
+        }
+
+        private static void pptx_slide_end_el (GLib.MarkupParseContext ctx, string ename) throws GLib.MarkupError {
+            unowned PptxSlideState st = (PptxSlideState) ctx.get_user_data ();
+
+            if (ename == "a:t") {
+                st.in_t = false;
+            } else if (ename == "a:rPr") {
+                st.in_rpr = false;
+            } else if (ename == "p:txBody") {
+                st.in_txbody = false;
+            } else if (ename == "p:bg") {
+                st.in_bg = false;
+            } else if (ename == "p:grpSpPr") {
+                st.in_grp_sp_pr = false;
+            } else if (ename == "a:ln") {
+                st.in_ln = false;
+            } else if (ename == "p:spPr") {
+                st.in_sp_pr = false;
+            } else if (ename == "p:xfrm") {
+                st.in_gf_xfrm = false;
+            } else if (ename == "a:p" && !st.in_tbl && st.cur_text.len > 0) {
+                st.cur_text.append_c ('\n');
+            } else if (ename == "a:p" && st.in_tbl && st.cell_text.len > 0) {
+                st.cell_text.append_c ('\n');
+            } else if (ename == "a:tc" && st.in_tbl) {
+                if (st.cur_row != null) st.cur_row.add (st.cell_text.str.strip ());
+                st.cell_text.truncate (0);
+            } else if (ename == "a:tr" && st.in_tbl) {
+                if (st.table_rows != null && st.cur_row != null && st.cur_row.size > 0) {
+                    st.table_rows.add (st.cur_row);
+                }
+                st.cur_row = null;
+            } else if (ename == "a:tbl") {
+                if (st.table_rows != null && st.table_rows.size > 0) {
+                    var item = new CanvasItemModel (CanvasItemType.TABLE);
+                    item.x = st.has_xfrm ? ((double) st.xfrm_x * st.emu_scale) : 120.0;
+                    item.y = st.has_xfrm ? ((double) st.xfrm_y * st.emu_scale) : 200.0;
+                    item.width = st.has_xfrm ? double.max (120.0, (double) st.xfrm_cx * st.emu_scale) : 1400.0;
+                    item.height = st.has_xfrm ? double.max (80.0, (double) st.xfrm_cy * st.emu_scale) : 400.0;
+                    item.rotation_deg = st.rot_deg;
+                    item.table_json = table_rows_to_json (st.table_rows);
+                    item.color = (st.text_color_hex != null) ? ("#" + st.text_color_hex) : "#1E1F24";
+                    item.font_size = (st.text_font_pt > 0) ? st.text_font_pt : 18;
+                    if (st.text_font_family != null) item.font_family = st.text_font_family;
+                    st.add_item (item);
+                }
+                st.table_rows = null;
+                st.in_tbl = false;
+            } else if (ename == "p:sp") {
+                double vx = st.has_xfrm ? ((double) st.xfrm_x * st.emu_scale) : 120.0;
+                double vy = st.has_xfrm ? ((double) st.xfrm_y * st.emu_scale) : (180.0 + st.shape_idx * 320.0);
+                double vw = st.has_xfrm ? double.max (40.0, (double) st.xfrm_cx * st.emu_scale) : 2200.0;
+                double vh = st.has_xfrm ? double.max (40.0, (double) st.xfrm_cy * st.emu_scale) : 280.0;
+                string body = st.cur_text.str.strip ();
+                if (st.has_xfrm && st.fill_hex != null) {
+                    var shape = new CanvasItemModel (CanvasItemType.SHAPE);
+                    shape.x = vx; shape.y = vy; shape.width = vw; shape.height = vh;
+                    shape.rotation_deg = st.rot_deg;
+                    shape.shape_kind = st.prst_geom;
+                    shape.background_color = "#" + st.fill_hex;
+                    if (st.prst_geom == "roundrect") shape.border_radius = 16;
+                    if (st.stroke_hex != null) {
+                        shape.stroke_color = "#" + st.stroke_hex;
+                        shape.stroke_width = st.stroke_px;
+                    }
+                    st.add_item (shape);
+                }
+                if (body.length > 0) {
+                    var item = new CanvasItemModel (CanvasItemType.TEXT);
+                    item.x = vx; item.y = vy; item.width = vw; item.height = vh;
+                    item.rotation_deg = st.rot_deg;
+                    item.text = body;
+                    item.color = (st.text_color_hex != null) ? ("#" + st.text_color_hex) : "#1E1F24";
+                    item.font_size = (st.text_font_pt > 0) ? st.text_font_pt : ((st.shape_idx == 0) ? 34 : 22);
+                    item.justification = st.text_align;
+                    if (st.text_font_family != null) item.font_family = st.text_font_family;
+                    if (st.text_bold == 1 && st.text_italic == 1) item.font_style = "Bold Italic";
+                    else if (st.text_bold == 1) item.font_style = "Bold";
+                    else if (st.text_italic == 1) item.font_style = "Italic";
+                    st.add_item (item);
+                    st.shape_idx++;
+                }
+            } else if (ename == "p:pic") {
+                if (st.pic_embed_id != null && st.rels_map.has_key (st.pic_embed_id)) {
+                    string media_key = st.rels_map[st.pic_embed_id];
+                    if (st.zip.map.has_key (media_key)) {
+                        var asset = st.pres.assets.add_bytes (st.zip.map[media_key], ext_from_name (media_key));
+                        if (asset != null) {
+                            var img = new CanvasItemModel (CanvasItemType.IMAGE);
+                            img.x = st.has_xfrm ? ((double) st.xfrm_x * st.emu_scale) : 100.0;
+                            img.y = st.has_xfrm ? ((double) st.xfrm_y * st.emu_scale) : 100.0;
+                            img.width = st.has_xfrm ? double.max (40.0, (double) st.xfrm_cx * st.emu_scale) : 800.0;
+                            img.height = st.has_xfrm ? double.max (40.0, (double) st.xfrm_cy * st.emu_scale) : 600.0;
+                            img.rotation_deg = st.rot_deg;
+                            img.asset_id = asset.id;
+                            st.add_item (img);
+                        }
+                    }
+                }
+            } else if (ename == "p:grpSp") {
+                if (st.group_stack.size > 0) {
+                    var gf = st.group_stack.remove_at (st.group_stack.size - 1);
+                    if (gf.items.size > 0) {
+                        double sx = (gf.ch_ext_cx > 0 && gf.ext_cx > 0) ? ((double) gf.ext_cx / (double) gf.ch_ext_cx) : 1.0;
+                        double sy = (gf.ch_ext_cy > 0 && gf.ext_cy > 0) ? ((double) gf.ext_cy / (double) gf.ch_ext_cy) : 1.0;
+                        double ox = (double) gf.off_x * st.emu_scale;
+                        double oy = (double) gf.off_y * st.emu_scale;
+                        double ch_ox = (double) gf.ch_off_x * st.emu_scale;
+                        double ch_oy = (double) gf.ch_off_y * st.emu_scale;
+
+                        double gx1 = double.MAX, gy1 = double.MAX, gx2 = -double.MAX, gy2 = -double.MAX;
+                        foreach (var ch in gf.items) {
+                            transform_group_item_recursive (ch, ox, oy, ch_ox, ch_oy, sx, sy);
+                            if (ch.x < gx1) gx1 = ch.x;
+                            if (ch.y < gy1) gy1 = ch.y;
+                            if (ch.x + ch.width > gx2) gx2 = ch.x + ch.width;
+                            if (ch.y + ch.height > gy2) gy2 = ch.y + ch.height;
+                        }
+                        var grp = new CanvasItemModel (CanvasItemType.GROUP);
+                        grp.x = (gf.ext_cx > 0) ? ox : gx1;
+                        grp.y = (gf.ext_cy > 0) ? oy : gy1;
+                        grp.width = (gf.ext_cx > 0) ? ((double) gf.ext_cx * st.emu_scale) : double.max (40.0, gx2 - gx1);
+                        grp.height = (gf.ext_cy > 0) ? ((double) gf.ext_cy * st.emu_scale) : double.max (40.0, gy2 - gy1);
+                        grp.rotation_deg = gf.rot_deg;
+                        foreach (var ch in gf.items) grp.children.add (ch);
+                        st.add_item (grp);
+                    }
+                }
+            }
+        }
+
+        private static PptxRelsState parse_pptx_rels (ZipEntries zip, string rels_key, string base_dir) {
+            var rst = new PptxRelsState (base_dir);
+            if (zip.map.has_key (rels_key)) {
+                var rparser = GLib.MarkupParser () {
+                    start_element = pptx_rels_start_el
+                };
+                run_markup (bytes_to_string (zip.map[rels_key]), rparser, rst);
+            }
+            return rst;
+        }
+
+        private static PptxSlideState parse_pptx_xml_tree (
+            string xml,
+            Presentation pres,
+            ZipEntries zip,
+            Gee.HashMap<string, string> rels_map,
+            Gee.HashMap<string, string> theme_colors,
+            string major_font,
+            string minor_font,
+            double emu_scale,
+            double min_x
+        ) {
+            var st = new PptxSlideState (pres, zip, rels_map, theme_colors, major_font, minor_font, emu_scale);
+            var parser = GLib.MarkupParser () {
+                start_element = pptx_slide_start_el,
+                end_element = pptx_slide_end_el,
+                text = pptx_slide_text_el
+            };
+            run_markup (xml, parser, st);
+            foreach (var item in st.items) {
+                shift_item_x_recursive (item, min_x);
+            }
+            return st;
+        }
+
         public static Presentation import_pptx (GLib.File file) throws GLib.Error {
             var zip = read_zip_safe (file);
             var pres = new Presentation (EngineKind.CANVAS);
@@ -434,35 +1512,95 @@ namespace Belfalas.Services {
             pres.suggested_filename = pres.title + ".belfalas";
             pres.save_file = null;
 
-            double emu_w = 12192000.0;
-            double emu_h = 6858000.0;
+            var sz_state = new PptxPresSizeState ();
             if (zip.map.has_key ("ppt/presentation.xml")) {
-                string pxml = bytes_to_string (zip.map["ppt/presentation.xml"]);
-                int ppos = 0;
-                while (ppos < pxml.length) {
-                    int plt = pxml.index_of_char ('<', ppos);
-                    if (plt < 0) break;
-                    int pgt = pxml.index_of_char ('>', plt);
-                    if (pgt < 0) break;
-                    string ptag = pxml.substring (plt + 1, pgt - plt - 1).strip ();
-                    ppos = pgt + 1;
-                    if (ptag.has_suffix ("/")) ptag = ptag.substring (0, ptag.length - 1).strip ();
-                    if (ptag.split (" ")[0] == "p:sldSz") {
-                        string? scx = extract_xml_attr (ptag, "cx");
-                        string? scy = extract_xml_attr (ptag, "cy");
-                        int64 cx_val = 0, cy_val = 0;
-                        if (scx != null && scy != null && int64.try_parse (scx, out cx_val) && int64.try_parse (scy, out cy_val) && cx_val > 0 && cy_val > 0) {
-                            emu_w = (double) cx_val;
-                            emu_h = (double) cy_val;
-                            pres.aspect_ratio = aspect_ratio_from_dims (emu_w, emu_h);
-                        }
+                var pparser = GLib.MarkupParser () {
+                    start_element = pptx_pres_start_el
+                };
+                run_markup (bytes_to_string (zip.map["ppt/presentation.xml"]), pparser, sz_state);
+                if (sz_state.found) {
+                    pres.aspect_ratio = aspect_ratio_from_dims (sz_state.emu_w, sz_state.emu_h);
+                }
+            }
+            double emu_scale = 1500.0 / sz_state.emu_h;
+            double min_x = pres.aspect_ratio.min_x ();
+
+            // Parse theme (theme1.xml or first theme*.xml)
+            var theme_state = new PptxThemeState ();
+            string? theme_key = zip.map.has_key ("ppt/theme/theme1.xml") ? "ppt/theme/theme1.xml" : null;
+            if (theme_key == null) {
+                foreach (string k in zip.map.keys) {
+                    if (k.has_prefix ("ppt/theme/theme") && k.has_suffix (".xml")) {
+                        theme_key = k;
                         break;
                     }
                 }
             }
-            double emu_scale = 1500.0 / emu_h;
-            double min_x = pres.aspect_ratio.min_x ();
+            if (theme_key != null) {
+                var tparser = GLib.MarkupParser () {
+                    start_element = pptx_theme_start_el,
+                    end_element = pptx_theme_end_el
+                };
+                run_markup (bytes_to_string (zip.map[theme_key]), tparser, theme_state);
+            }
 
+            // Parse Slide Masters
+            var master_keys = new Gee.ArrayList<string> ();
+            foreach (string k in zip.map.keys) {
+                if (k.has_prefix ("ppt/slideMasters/slideMaster") && k.has_suffix (".xml")) {
+                    master_keys.add (k);
+                }
+            }
+            master_keys.sort ((a, b) => extract_slide_num (a) - extract_slide_num (b));
+            foreach (string mk in master_keys) {
+                string rels_k = "ppt/slideMasters/_rels/" + Path.get_basename (mk) + ".rels";
+                var rstate = parse_pptx_rels (zip, rels_k, "ppt/slideMasters");
+                var st = parse_pptx_xml_tree (
+                    bytes_to_string (zip.map[mk]), pres, zip, rstate.rels_map,
+                    theme_state.colors, theme_state.major_font, theme_state.minor_font, emu_scale, min_x
+                );
+                var master = new SlideMasterModel ();
+                master.id = mk;
+                master.name = (st.c_sld_name != "") ? st.c_sld_name : strip_ext (Path.get_basename (mk));
+                master.background_hex = st.bg_hex ?? (theme_state.colors.has_key ("lt1") ? ("#" + theme_state.colors["lt1"]) : "#FFFFFF");
+                master.accent_hex = theme_state.colors.has_key ("accent1") ? ("#" + theme_state.colors["accent1"]) : "#3584E4";
+                master.title_font = theme_state.major_font;
+                master.body_font = theme_state.minor_font;
+                foreach (var it in st.items) {
+                    // Only keep non-placeholder master graphics/items
+                    if (it.item_type != CanvasItemType.TEXT || it.text.strip () != "") {
+                        master.items.add (it);
+                    }
+                }
+                pres.masters.add (master);
+            }
+
+            // Parse Slide Layouts
+            var layout_keys = new Gee.ArrayList<string> ();
+            foreach (string k in zip.map.keys) {
+                if (k.has_prefix ("ppt/slideLayouts/slideLayout") && k.has_suffix (".xml")) {
+                    layout_keys.add (k);
+                }
+            }
+            layout_keys.sort ((a, b) => extract_slide_num (a) - extract_slide_num (b));
+            foreach (string lk in layout_keys) {
+                string rels_k = "ppt/slideLayouts/_rels/" + Path.get_basename (lk) + ".rels";
+                var rstate = parse_pptx_rels (zip, rels_k, "ppt/slideLayouts");
+                var st = parse_pptx_xml_tree (
+                    bytes_to_string (zip.map[lk]), pres, zip, rstate.rels_map,
+                    theme_state.colors, theme_state.major_font, theme_state.minor_font, emu_scale, min_x
+                );
+                var layout = new CustomLayoutModel ();
+                layout.id = lk;
+                layout.name = (st.c_sld_name != "") ? st.c_sld_name : strip_ext (Path.get_basename (lk));
+                layout.master_id = rstate.master_target ?? (pres.masters.size > 0 ? pres.masters[0].id : "");
+                foreach (var it in st.items) {
+                    layout.placeholders.add (it);
+                }
+                pres.custom_layouts.add (layout);
+            }
+
+            // Parse Slides
             var slide_keys = new Gee.ArrayList<string> ();
             foreach (string k in zip.map.keys) {
                 if (k.has_prefix ("ppt/slides/slide") && k.has_suffix (".xml")) {
@@ -472,218 +1610,29 @@ namespace Belfalas.Services {
             slide_keys.sort ((a, b) => extract_slide_num (a) - extract_slide_num (b));
 
             foreach (string skey in slide_keys) {
-                var slide = new SlideModel ();
-                slide.background_color = "#FFFFFF";
-                var sbytes = zip.map[skey];
-                string xml = bytes_to_string (sbytes);
-
                 string slide_base = Path.get_basename (skey);
                 string rels_key = "ppt/slides/_rels/" + slide_base + ".rels";
-                var rels_map = new Gee.HashMap<string, string> ();
-                string? notes_key = null;
-                if (zip.map.has_key (rels_key)) {
-                    string rxml = bytes_to_string (zip.map[rels_key]);
-                    int rpos = 0;
-                    while (rpos < rxml.length) {
-                        int rlt = rxml.index_of_char ('<', rpos);
-                        if (rlt < 0) break;
-                        int rgt = rxml.index_of_char ('>', rlt);
-                        if (rgt < 0) break;
-                        string rtag = rxml.substring (rlt + 1, rgt - rlt - 1).strip ();
-                        rpos = rgt + 1;
-                        if (rtag.has_prefix ("Relationship ")) {
-                            string? rid = extract_xml_attr (rtag, "Id");
-                            string? target = extract_xml_attr (rtag, "Target");
-                            string? rtype = extract_xml_attr (rtag, "Type");
-                            if (rid != null && target != null) {
-                                string resolved = GLib.Uri.unescape_string (target) ?? target;
-                                if (resolved.has_prefix ("../")) {
-                                    resolved = "ppt/" + resolved.substring (3);
-                                } else if (resolved.has_prefix ("/")) {
-                                    resolved = resolved.substring (1);
-                                } else if (!resolved.has_prefix ("ppt/")) {
-                                    resolved = "ppt/slides/" + resolved;
-                                }
-                                rels_map[rid] = resolved;
-                                if ((rtype != null && rtype.contains ("notesSlide")) || resolved.contains ("notesSlides/")) {
-                                    notes_key = resolved;
-                                }
-                            }
-                        }
-                    }
+                var rstate = parse_pptx_rels (zip, rels_key, "ppt/slides");
+
+                var st = parse_pptx_xml_tree (
+                    bytes_to_string (zip.map[skey]), pres, zip, rstate.rels_map,
+                    theme_state.colors, theme_state.major_font, theme_state.minor_font, emu_scale, min_x
+                );
+
+                var slide = new SlideModel ();
+                if (rstate.layout_target != null) {
+                    slide.layout_id = rstate.layout_target;
+                    var lay = pres.find_layout_by_id (slide.layout_id);
+                    if (lay != null) slide.master_id = lay.master_id;
                 }
+                var master = pres.find_master_by_id (slide.master_id);
+                slide.background_color = st.bg_hex ?? (master != null ? master.background_hex : "#FFFFFF");
 
-                if (notes_key != null && zip.map.has_key (notes_key)) {
-                    slide.notes = parse_pptx_notes_xml (bytes_to_string (zip.map[notes_key]));
+                if (rstate.notes_target != null && zip.map.has_key (rstate.notes_target)) {
+                    slide.notes = parse_pptx_notes_xml (bytes_to_string (zip.map[rstate.notes_target]));
                 }
-
-                // Collect shape text runs, transforms, fills, tables, and images cleanly
-                bool in_t = false;
-                bool in_txbody = false;
-                bool in_bg = false;
-                bool in_tbl = false;
-                bool in_grp_sp_pr = false;
-                var cur_text = new StringBuilder ();
-                int shape_idx = 0;
-                bool has_xfrm = false;
-                int64 xfrm_x = 0, xfrm_y = 0, xfrm_cx = 0, xfrm_cy = 0;
-                string? pic_embed_id = null;
-                string? fill_hex = null;
-                string? text_color_hex = null;
-                int text_font_pt = 0;
-
-                int pos = 0;
-                int len = xml.length;
-                while (pos < len) {
-                    int lt = xml.index_of_char ('<', pos);
-                    if (lt < 0) break;
-                    if (in_t && lt > pos) {
-                        cur_text.append (unescape_xml (xml.substring (pos, lt - pos)));
-                    }
-                    int gt = xml.index_of_char ('>', lt);
-                    if (gt < 0) break;
-                    string tag = xml.substring (lt + 1, gt - lt - 1).strip ();
-                    pos = gt + 1;
-                    if (tag.length == 0 || tag.has_prefix ("?") || tag.has_prefix ("!")) continue;
-
-                    bool self_closing = tag.has_suffix ("/");
-                    string clean_tag = self_closing ? tag.substring (0, tag.length - 1).strip () : tag;
-
-                    if (clean_tag.has_prefix ("/")) {
-                        string ename = clean_tag.substring (1).strip ();
-                        if (ename == "a:t") {
-                            in_t = false;
-                        } else if (ename == "p:txBody") {
-                            in_txbody = false;
-                        } else if (ename == "p:bg") {
-                            in_bg = false;
-                        } else if (ename == "p:grpSpPr") {
-                            in_grp_sp_pr = false;
-                        } else if (ename == "a:tc" && in_tbl) {
-                            cur_text.append_c ('\t');
-                        } else if (ename == "a:tr" && in_tbl) {
-                            cur_text.append_c ('\n');
-                        } else if (ename == "a:tbl") {
-                            string tbl_body = cur_text.str.strip ();
-                            if (tbl_body.length > 0) {
-                                var item = new CanvasItemModel (CanvasItemType.TEXT);
-                                item.x = has_xfrm ? ((double) xfrm_x * emu_scale + min_x) : (min_x + 120.0);
-                                item.y = has_xfrm ? ((double) xfrm_y * emu_scale) : 200.0;
-                                item.width = has_xfrm ? double.max (120.0, (double) xfrm_cx * emu_scale) : 1400.0;
-                                item.height = has_xfrm ? double.max (80.0, (double) xfrm_cy * emu_scale) : 400.0;
-                                item.text = tbl_body;
-                                item.color = (text_color_hex != null) ? ("#" + text_color_hex) : "#1E1F24";
-                                item.font_size = (text_font_pt > 0) ? text_font_pt : 18;
-                                item.justification = 0;
-                                slide.items.add (item);
-                            }
-                            cur_text.truncate (0);
-                            in_tbl = false;
-                        } else if (ename == "a:p" && !in_tbl && cur_text.len > 0) {
-                            cur_text.append_c ('\n');
-                        } else if (ename == "p:sp") {
-                            double vx = has_xfrm ? ((double) xfrm_x * emu_scale + min_x) : (min_x + 120.0);
-                            double vy = has_xfrm ? ((double) xfrm_y * emu_scale) : (180.0 + shape_idx * 320.0);
-                            double vw = has_xfrm ? double.max (40.0, (double) xfrm_cx * emu_scale) : 2200.0;
-                            double vh = has_xfrm ? double.max (40.0, (double) xfrm_cy * emu_scale) : 280.0;
-                            string body = cur_text.str.strip ();
-                            if (body.length > 0) {
-                                var item = new CanvasItemModel (CanvasItemType.TEXT);
-                                item.x = vx;
-                                item.y = vy;
-                                item.width = vw;
-                                item.height = vh;
-                                item.text = body;
-                                item.color = (text_color_hex != null) ? ("#" + text_color_hex) : "#1E1F24";
-                                item.font_size = (text_font_pt > 0) ? text_font_pt : ((shape_idx == 0) ? 34 : 22);
-                                item.justification = 0;
-                                slide.items.add (item);
-                                shape_idx++;
-                            } else if (has_xfrm && fill_hex != null) {
-                                var shape = new CanvasItemModel (CanvasItemType.SHAPE);
-                                shape.x = vx;
-                                shape.y = vy;
-                                shape.width = vw;
-                                shape.height = vh;
-                                shape.background_color = "#" + fill_hex;
-                                slide.items.add (shape);
-                            }
-                        } else if (ename == "p:pic") {
-                            if (pic_embed_id != null && rels_map.has_key (pic_embed_id)) {
-                                string media_key = rels_map[pic_embed_id];
-                                if (zip.map.has_key (media_key)) {
-                                    var asset = pres.assets.add_bytes (zip.map[media_key], ext_from_name (media_key));
-                                    if (asset != null) {
-                                        var img = new CanvasItemModel (CanvasItemType.IMAGE);
-                                        img.x = has_xfrm ? ((double) xfrm_x * emu_scale + min_x) : (min_x + 100.0);
-                                        img.y = has_xfrm ? ((double) xfrm_y * emu_scale) : 100.0;
-                                        img.width = has_xfrm ? double.max (40.0, (double) xfrm_cx * emu_scale) : 800.0;
-                                        img.height = has_xfrm ? double.max (40.0, (double) xfrm_cy * emu_scale) : 600.0;
-                                        img.asset_id = asset.id;
-                                        slide.items.add (img);
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        string ename = clean_tag.split (" ")[0];
-                        if (ename == "p:bg") {
-                            if (!self_closing) in_bg = true;
-                        } else if (ename == "p:grpSpPr") {
-                            if (!self_closing) in_grp_sp_pr = true;
-                        } else if (ename == "p:sp" || ename == "p:pic" || ename == "p:graphicFrame") {
-                            cur_text.truncate (0);
-                            has_xfrm = false;
-                            xfrm_x = 0; xfrm_y = 0; xfrm_cx = 0; xfrm_cy = 0;
-                            pic_embed_id = null;
-                            fill_hex = null;
-                            text_color_hex = null;
-                            text_font_pt = 0;
-                            in_txbody = false;
-                        } else if (ename == "a:tbl") {
-                            if (!self_closing) {
-                                in_tbl = true;
-                                cur_text.truncate (0);
-                            }
-                        } else if (ename == "p:txBody") {
-                            if (!self_closing) in_txbody = true;
-                        } else if (ename == "a:t") {
-                            if (!self_closing) in_t = true;
-                        } else if (ename == "a:br" && (in_txbody || in_tbl)) {
-                            cur_text.append_c ('\n');
-                        } else if (ename == "a:rPr" && (in_txbody || in_tbl)) {
-                            string? sz_attr = extract_xml_attr (clean_tag, "sz");
-                            int sz_val = 0;
-                            if (sz_attr != null && int.try_parse (sz_attr, out sz_val) && sz_val >= 400 && text_font_pt == 0) {
-                                text_font_pt = (sz_val / 100).clamp (6, 200);
-                            }
-                        } else if (ename == "a:off" && !in_grp_sp_pr) {
-                            string? ax = extract_xml_attr (clean_tag, "x");
-                            string? ay = extract_xml_attr (clean_tag, "y");
-                            if (ax != null) int64.try_parse (ax, out xfrm_x);
-                            if (ay != null) int64.try_parse (ay, out xfrm_y);
-                            has_xfrm = true;
-                        } else if (ename == "a:ext" && !in_grp_sp_pr) {
-                            string? acx = extract_xml_attr (clean_tag, "cx");
-                            string? acy = extract_xml_attr (clean_tag, "cy");
-                            if (acx != null) int64.try_parse (acx, out xfrm_cx);
-                            if (acy != null) int64.try_parse (acy, out xfrm_cy);
-                            has_xfrm = true;
-                        } else if (ename == "a:blip") {
-                            pic_embed_id = extract_xml_attr (clean_tag, "r:embed");
-                        } else if (ename == "a:srgbClr") {
-                            string? val = extract_xml_attr (clean_tag, "val");
-                            if (val != null && val.length >= 6) {
-                                if (in_bg) {
-                                    slide.background_color = "#" + val;
-                                } else if (in_txbody || in_tbl) {
-                                    if (text_color_hex == null) text_color_hex = val;
-                                } else if (fill_hex == null) {
-                                    fill_hex = val;
-                                }
-                            }
-                        }
-                    }
+                foreach (var item in st.items) {
+                    slide.items.add (item);
                 }
                 pres.slides.add (slide);
             }
@@ -694,38 +1643,45 @@ namespace Belfalas.Services {
             return pres;
         }
 
+        private class PptxNotesState : GLib.Object {
+            public StringBuilder sb = new StringBuilder ();
+            public bool in_txbody = false;
+            public bool in_t = false;
+        }
+
+        private static void pptx_notes_start_el (
+            GLib.MarkupParseContext ctx,
+            string ename,
+            [CCode (array_length = false, array_null_terminated = true)] string[] attr_names,
+            [CCode (array_length = false, array_null_terminated = true)] string[] attr_values
+        ) throws GLib.MarkupError {
+            unowned PptxNotesState st = (PptxNotesState) ctx.get_user_data ();
+            if (ename == "p:txBody") st.in_txbody = true;
+            else if (ename == "a:t" && st.in_txbody) st.in_t = true;
+            else if (ename == "a:br" && st.in_txbody) st.sb.append_c ('\n');
+        }
+
+        private static void pptx_notes_text_el (GLib.MarkupParseContext ctx, string text, size_t len) throws GLib.MarkupError {
+            unowned PptxNotesState st = (PptxNotesState) ctx.get_user_data ();
+            if (st.in_t) st.sb.append (text);
+        }
+
+        private static void pptx_notes_end_el (GLib.MarkupParseContext ctx, string ename) throws GLib.MarkupError {
+            unowned PptxNotesState st = (PptxNotesState) ctx.get_user_data ();
+            if (ename == "a:t") st.in_t = false;
+            else if (ename == "p:txBody") st.in_txbody = false;
+            else if (ename == "a:p" && st.in_txbody && st.sb.len > 0) st.sb.append_c ('\n');
+        }
+
         private static string parse_pptx_notes_xml (string xml) {
-            var sb = new StringBuilder ();
-            bool in_t = false;
-            bool in_txbody = false;
-            int pos = 0;
-            int len = xml.length;
-            while (pos < len) {
-                int lt = xml.index_of_char ('<', pos);
-                if (lt < 0) break;
-                if (in_t && lt > pos) {
-                    sb.append (unescape_xml (xml.substring (pos, lt - pos)));
-                }
-                int gt = xml.index_of_char ('>', lt);
-                if (gt < 0) break;
-                string tag = xml.substring (lt + 1, gt - lt - 1).strip ();
-                pos = gt + 1;
-                if (tag.length == 0 || tag.has_prefix ("?") || tag.has_prefix ("!")) continue;
-                bool self_closing = tag.has_suffix ("/");
-                string clean_tag = self_closing ? tag.substring (0, tag.length - 1).strip () : tag;
-                if (clean_tag.has_prefix ("/")) {
-                    string ename = clean_tag.substring (1).strip ();
-                    if (ename == "a:t") in_t = false;
-                    else if (ename == "p:txBody") in_txbody = false;
-                    else if (ename == "a:p" && in_txbody && sb.len > 0) sb.append_c ('\n');
-                } else {
-                    string ename = clean_tag.split (" ")[0];
-                    if (ename == "p:txBody" && !self_closing) in_txbody = true;
-                    else if (ename == "a:t" && !self_closing && in_txbody) in_t = true;
-                    else if (ename == "a:br" && in_txbody) sb.append_c ('\n');
-                }
-            }
-            return sb.str.strip ();
+            var st = new PptxNotesState ();
+            var parser = GLib.MarkupParser () {
+                start_element = pptx_notes_start_el,
+                end_element = pptx_notes_end_el,
+                text = pptx_notes_text_el
+            };
+            run_markup (xml, parser, st);
+            return st.sb.str.strip ();
         }
 
         public static void export_pptx (Presentation pres, GLib.File dest) throws GLib.Error {
@@ -1099,7 +2055,24 @@ namespace Belfalas.Services {
                 }
             } else if (pres.engine == EngineKind.WEB_MARKDOWN && pres.web_deck != null) {
                 string md = pres.web_deck.markdown_source ?? "";
-                string[] parts = md.split ("\n---\n");
+                var parts = MarkdownRenderer.split_slides (md);
+                // Also split single-chunk Markdown on H1/H2 headings if no --- separators were used
+                if (parts.size == 1 && !md.contains ("\n---\n")) {
+                    var heading_parts = new Gee.ArrayList<string> ();
+                    var cur = new StringBuilder ();
+                    bool in_f = false;
+                    foreach (string raw_line in parts[0].split ("\n")) {
+                        string tr = raw_line.strip ();
+                        if (tr.has_prefix ("```") || tr.has_prefix ("~~~")) in_f = !in_f;
+                        if (!in_f && (tr.has_prefix ("# ") || tr.has_prefix ("## ")) && cur.str.strip ().length > 0) {
+                            heading_parts.add (cur.str.strip ());
+                            cur.truncate (0);
+                        }
+                        cur.append (raw_line).append_c ('\n');
+                    }
+                    if (cur.str.strip ().length > 0) heading_parts.add (cur.str.strip ());
+                    if (heading_parts.size > 1) parts = heading_parts;
+                }
                 foreach (string part in parts) {
                     var list = new Gee.ArrayList<string> ();
                     var body = new StringBuilder ();
@@ -1859,24 +2832,6 @@ namespace Belfalas.Services {
             return "rect";
         }
 
-        private static string? extract_xml_attr (string tag, string attr_name) {
-            string pat_dq = attr_name + "=\"";
-            int idx = tag.index_of (pat_dq);
-            if (idx >= 0) {
-                int start = idx + pat_dq.length;
-                int end = tag.index_of_char ('"', start);
-                if (end >= 0) return tag.substring (start, end - start);
-            }
-            string pat_sq = attr_name + "='";
-            idx = tag.index_of (pat_sq);
-            if (idx >= 0) {
-                int start = idx + pat_sq.length;
-                int end = tag.index_of_char ('\'', start);
-                if (end >= 0) return tag.substring (start, end - start);
-            }
-            return null;
-        }
-
         private static string bytes_to_string (GLib.Bytes bytes) {
             unowned uint8[] raw = bytes.get_data ();
             var sb = new StringBuilder.sized (raw.length);
@@ -1884,44 +2839,6 @@ namespace Belfalas.Services {
                 if (b != 0) {
                     sb.append_c ((char) b);
                 }
-            }
-            return sb.str;
-        }
-
-        private static string unescape_xml (string s) {
-            if (!s.contains ("&")) return s;
-            var sb = new StringBuilder.sized (s.length);
-            int i = 0;
-            int len = s.length;
-            while (i < len) {
-                if (s[i] == '&') {
-                    int semi = s.index_of_char (';', i + 1);
-                    if (semi > i && semi - i <= 10) {
-                        string ent = s.substring (i + 1, semi - i - 1);
-                        if (ent == "lt") { sb.append_c ('<'); i = semi + 1; continue; }
-                        if (ent == "gt") { sb.append_c ('>'); i = semi + 1; continue; }
-                        if (ent == "amp") { sb.append_c ('&'); i = semi + 1; continue; }
-                        if (ent == "quot") { sb.append_c ('"'); i = semi + 1; continue; }
-                        if (ent == "apos") { sb.append_c ('\''); i = semi + 1; continue; }
-                        if (ent.has_prefix ("#x") || ent.has_prefix ("#X")) {
-                            uint64 cp = 0;
-                            if (uint64.try_parse (ent.substring (2), out cp, null, 16) && cp > 0 && cp <= 0x10FFFF) {
-                                sb.append_unichar ((unichar) cp);
-                                i = semi + 1;
-                                continue;
-                            }
-                        } else if (ent.has_prefix ("#")) {
-                            uint64 cp = 0;
-                            if (uint64.try_parse (ent.substring (1), out cp, null, 10) && cp > 0 && cp <= 0x10FFFF) {
-                                sb.append_unichar ((unichar) cp);
-                                i = semi + 1;
-                                continue;
-                            }
-                        }
-                    }
-                }
-                sb.append_c (s[i]);
-                i++;
             }
             return sb.str;
         }

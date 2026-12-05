@@ -10,6 +10,8 @@ namespace Belfalas.Models {
         public SlideTransition transition { get; set; default = SlideTransition.NONE; }
         public int transition_duration_ms { get; set; default = 350; }
         public string notes { get; set; default = ""; }
+        public string master_id { get; set; default = ""; }
+        public string layout_id { get; set; default = ""; }
         public Gee.ArrayList<CanvasItemModel> items { get; owned set; }
 
         public SlideModel () {
@@ -45,6 +47,8 @@ namespace Belfalas.Models {
             copy.transition = this.transition;
             copy.transition_duration_ms = this.transition_duration_ms;
             copy.notes = this.notes;
+            copy.master_id = this.master_id;
+            copy.layout_id = this.layout_id;
             foreach (var item in items) {
                 copy.items.add (item.clone_item (new_ids));
             }

@@ -38,9 +38,14 @@ namespace Belfalas.Services {
                 case "beamer/cached.pdf":
                     max_bytes = MAX_CACHED_PDF_BYTES;
                     return true;
+                case "beamer/references.bib":
+                    max_bytes = MAX_TEXT_BYTES;
+                    return true;
                 default:
-                    if (path.has_prefix ("assets/")) {
-                        string fname = path.substring ("assets/".length);
+                    if (path.has_prefix ("assets/") || path.has_prefix ("fonts/")) {
+                        string fname = path.has_prefix ("assets/")
+                            ? path.substring ("assets/".length)
+                            : path.substring ("fonts/".length);
                         if (AssetStore.is_valid_filename (fname)) {
                             max_bytes = MAX_ASSET_BYTES;
                             return true;
@@ -202,6 +207,33 @@ namespace Belfalas.Services {
                 }
             }
 
+            if (obj.has_member ("masters") && !obj.get_null_member ("masters") &&
+                obj.get_member ("masters").get_node_type () == Json.NodeType.ARRAY) {
+                foreach (var mnode in obj.get_array_member ("masters").get_elements ()) {
+                    if (mnode.get_node_type () == Json.NodeType.OBJECT) {
+                        pres.masters.add (parse_master (mnode.get_object ()));
+                    }
+                }
+            }
+
+            if (obj.has_member ("custom_layouts") && !obj.get_null_member ("custom_layouts") &&
+                obj.get_member ("custom_layouts").get_node_type () == Json.NodeType.ARRAY) {
+                foreach (var lnode in obj.get_array_member ("custom_layouts").get_elements ()) {
+                    if (lnode.get_node_type () == Json.NodeType.OBJECT) {
+                        pres.custom_layouts.add (parse_custom_layout (lnode.get_object ()));
+                    }
+                }
+            }
+
+            if (obj.has_member ("bibliography") && !obj.get_null_member ("bibliography") &&
+                obj.get_member ("bibliography").get_node_type () == Json.NodeType.ARRAY) {
+                foreach (var bnode in obj.get_array_member ("bibliography").get_elements ()) {
+                    if (bnode.get_node_type () == Json.NodeType.OBJECT) {
+                        pres.bibliography.add (parse_bib_entry (bnode.get_object ()));
+                    }
+                }
+            }
+
             // Load Web deck
             if (engine == EngineKind.WEB_MARKDOWN) {
                 var web = pres.web_deck ?? new WebDeckModel ();
@@ -237,6 +269,8 @@ namespace Belfalas.Services {
                     beamer.beamer_theme = json_str (bobj, "beamer_theme", beamer.beamer_theme);
                     beamer.color_theme = json_str (bobj, "color_theme", beamer.color_theme);
                     beamer.font_size_pt = json_int (bobj, "font_size_pt", beamer.font_size_pt);
+                    beamer.handout_mode = json_bool (bobj, "handout_mode", false);
+                    beamer.bib_source = json_str (bobj, "bib_source", "");
                     if (bobj.has_member ("per_page_notes") && !bobj.get_null_member ("per_page_notes") &&
                         bobj.get_member ("per_page_notes").get_node_type () == Json.NodeType.OBJECT) {
                         var notes_obj = bobj.get_object_member ("per_page_notes");
@@ -250,6 +284,7 @@ namespace Belfalas.Services {
                     }
                 }
                 if (entries.has_key ("beamer/main.tex")) beamer.tex_source = bytes_to_utf8 (entries["beamer/main.tex"]);
+                if (entries.has_key ("beamer/references.bib")) beamer.bib_source = bytes_to_utf8 (entries["beamer/references.bib"]);
                 if (entries.has_key ("beamer/cached.pdf")) beamer.cached_pdf_bytes = entries["beamer/cached.pdf"];
                 pres.beamer_deck = beamer;
             }
@@ -302,9 +337,68 @@ namespace Belfalas.Services {
             return node.get_double ();
         }
 
+        private static bool json_bool (Json.Object obj, string member, bool fallback) {
+            if (!obj.has_member (member) || obj.get_null_member (member)) return fallback;
+            var node = obj.get_member (member);
+            if (node == null || node.get_node_type () != Json.NodeType.VALUE) return fallback;
+            return node.get_boolean ();
+        }
+
+        private static SlideMasterModel parse_master (Json.Object mobj) {
+            var m = new SlideMasterModel ();
+            m.id = json_str (mobj, "id", m.id);
+            m.name = json_str (mobj, "name", m.name);
+            m.background_hex = json_str (mobj, "background_hex", m.background_hex);
+            m.background_gradient = json_str (mobj, "background_gradient", "");
+            m.title_font = json_str (mobj, "title_font", m.title_font);
+            m.body_font = json_str (mobj, "body_font", m.body_font);
+            m.accent_hex = json_str (mobj, "accent_hex", m.accent_hex);
+            m.footer_text = json_str (mobj, "footer_text", "");
+            m.show_slide_number = json_bool (mobj, "show_slide_number", true);
+            if (mobj.has_member ("items") && !mobj.get_null_member ("items") &&
+                mobj.get_member ("items").get_node_type () == Json.NodeType.ARRAY) {
+                foreach (var inode in mobj.get_array_member ("items").get_elements ()) {
+                    if (inode.get_node_type () == Json.NodeType.OBJECT) {
+                        m.items.add (parse_item (inode.get_object ()));
+                    }
+                }
+            }
+            return m;
+        }
+
+        private static CustomLayoutModel parse_custom_layout (Json.Object lobj) {
+            var layout = new CustomLayoutModel ();
+            layout.id = json_str (lobj, "id", layout.id);
+            layout.master_id = json_str (lobj, "master_id", "");
+            layout.name = json_str (lobj, "name", layout.name);
+            if (lobj.has_member ("placeholders") && !lobj.get_null_member ("placeholders") &&
+                lobj.get_member ("placeholders").get_node_type () == Json.NodeType.ARRAY) {
+                foreach (var pnode in lobj.get_array_member ("placeholders").get_elements ()) {
+                    if (pnode.get_node_type () == Json.NodeType.OBJECT) {
+                        layout.placeholders.add (parse_item (pnode.get_object ()));
+                    }
+                }
+            }
+            return layout;
+        }
+
+        private static BibEntry parse_bib_entry (Json.Object bobj) {
+            var bib = new BibEntry ();
+            bib.key = json_str (bobj, "key", "");
+            bib.entry_type = json_str (bobj, "entry_type", "article");
+            bib.author = json_str (bobj, "author", "");
+            bib.title = json_str (bobj, "title", "");
+            bib.year = json_str (bobj, "year", "");
+            bib.venue = json_str (bobj, "venue", "");
+            bib.doi = json_str (bobj, "doi", "");
+            return bib;
+        }
+
         private static SlideModel parse_slide (Json.Object sobj) {
             var slide = new SlideModel ();
             slide.id = json_str (sobj, "id", slide.id);
+            slide.master_id = json_str (sobj, "master_id", "");
+            slide.layout_id = json_str (sobj, "layout_id", "");
             slide.background_color = json_str (sobj, "background_color", slide.background_color);
             string? pat = json_str_nullable (sobj, "background_pattern");
             if (pat != null && Utils.is_valid_pattern_name (pat)) {
@@ -341,6 +435,8 @@ namespace Belfalas.Services {
             item.y = json_double (iobj, "y", item.y);
             item.width = Math.fmax (40.0, json_double (iobj, "width", item.width));
             item.height = Math.fmax (40.0, json_double (iobj, "height", item.height));
+            item.rotation_deg = json_double (iobj, "rotation_deg", 0.0);
+            item.locked = json_bool (iobj, "locked", false);
 
             item.text = json_str (iobj, "text", item.text);
             item.font_family = json_str (iobj, "font_family", item.font_family);
@@ -351,10 +447,26 @@ namespace Belfalas.Services {
             item.vertical_align = json_int (iobj, "vertical_align", item.vertical_align).clamp (0, 2);
 
             item.background_color = json_str (iobj, "background_color", item.background_color);
+            item.stroke_color = json_str (iobj, "stroke_color", item.stroke_color);
+            item.stroke_width = Math.fmax (0.0, json_double (iobj, "stroke_width", item.stroke_width));
+            item.shape_kind = json_str (iobj, "shape_kind", item.shape_kind);
             item.border_radius = json_int (iobj, "border_radius", item.border_radius).clamp (0, 50);
 
             item.asset_id = json_str (iobj, "asset_id", item.asset_id);
+            item.media_asset_id = json_str (iobj, "media_asset_id", item.media_asset_id);
             item.fit_mode = ImageFitMode.from_string_id (json_str (iobj, "fit_mode", "contain"));
+            item.latex_source = json_str (iobj, "latex_source", item.latex_source);
+            item.table_json = json_str (iobj, "table_json", item.table_json);
+            item.chart_json = json_str (iobj, "chart_json", item.chart_json);
+
+            if (iobj.has_member ("children") && !iobj.get_null_member ("children") &&
+                iobj.get_member ("children").get_node_type () == Json.NodeType.ARRAY) {
+                foreach (var cnode in iobj.get_array_member ("children").get_elements ()) {
+                    if (cnode.get_node_type () == Json.NodeType.OBJECT) {
+                        item.children.add (parse_item (cnode.get_object ()));
+                    }
+                }
+            }
 
             return item;
         }
@@ -377,7 +489,8 @@ namespace Belfalas.Services {
             }
 
             try {
-                string manifest_json = serialize_manifest (pres);
+                var active_assets = collect_referenced_assets (pres);
+                string manifest_json = serialize_manifest (pres, active_assets);
                 write_zip_entry (writer, "manifest.json", new GLib.Bytes (manifest_json.data));
 
                 if (pres.preview_png != null) {
@@ -385,8 +498,10 @@ namespace Belfalas.Services {
                 }
 
                 foreach (var asset in pres.assets.list_all ()) {
+                    if (!active_assets.contains (asset.id)) continue;
                     if (AssetStore.is_valid_filename (asset.filename)) {
-                        write_zip_entry (writer, "assets/" + asset.filename, asset.data);
+                        string dir = asset.mime_type.has_prefix ("font/") ? "fonts/" : "assets/";
+                        write_zip_entry (writer, dir + asset.filename, asset.data);
                     }
                 }
 
@@ -398,6 +513,9 @@ namespace Belfalas.Services {
 
                 if (pres.engine == EngineKind.LATEX_BEAMER && pres.beamer_deck != null) {
                     write_zip_entry (writer, "beamer/main.tex", new GLib.Bytes (pres.beamer_deck.tex_source.data));
+                    if (pres.beamer_deck.bib_source.strip () != "") {
+                        write_zip_entry (writer, "beamer/references.bib", new GLib.Bytes (pres.beamer_deck.bib_source.data));
+                    }
                     if (pres.beamer_deck.cached_pdf_bytes != null &&
                         pres.beamer_deck.cached_pdf_bytes.get_size () <= MAX_CACHED_PDF_BYTES) {
                         write_zip_entry (writer, "beamer/cached.pdf", pres.beamer_deck.cached_pdf_bytes);
@@ -438,7 +556,41 @@ namespace Belfalas.Services {
             }
         }
 
-        private static string serialize_manifest (Presentation pres) {
+        private static void collect_item_assets (CanvasItemModel item, Gee.HashSet<string> ids) {
+            if (item.asset_id != "") ids.add (item.asset_id);
+            if (item.media_asset_id != "") ids.add (item.media_asset_id);
+            foreach (var child in item.children) {
+                collect_item_assets (child, ids);
+            }
+        }
+
+        private static Gee.HashSet<string> collect_referenced_assets (Presentation pres) {
+            var ids = new Gee.HashSet<string> ();
+            if (pres.engine != EngineKind.CANVAS) {
+                // Keep all user-managed assets in source-based decks unless pruned explicitly
+                foreach (var asset in pres.assets.list_all ()) {
+                    ids.add (asset.id);
+                }
+                return ids;
+            }
+            foreach (var asset in pres.assets.list_all ()) {
+                if (asset.mime_type.has_prefix ("font/")) {
+                    ids.add (asset.id);
+                }
+            }
+            foreach (var slide in pres.slides) {
+                foreach (var it in slide.items) collect_item_assets (it, ids);
+            }
+            foreach (var master in pres.masters) {
+                foreach (var it in master.items) collect_item_assets (it, ids);
+            }
+            foreach (var layout in pres.custom_layouts) {
+                foreach (var ph in layout.placeholders) collect_item_assets (ph, ids);
+            }
+            return ids;
+        }
+
+        private static string serialize_manifest (Presentation pres, Gee.HashSet<string>? active_assets = null) {
             var builder = new Json.Builder ();
             builder.begin_object ();
 
@@ -462,6 +614,7 @@ namespace Belfalas.Services {
             builder.set_member_name ("assets");
             builder.begin_array ();
             foreach (var asset in pres.assets.list_all ()) {
+                if (active_assets != null && !active_assets.contains (asset.id)) continue;
                 builder.begin_object ();
                 builder.set_member_name ("id");
                 builder.add_string_value (asset.id);
@@ -473,12 +626,90 @@ namespace Belfalas.Services {
             }
             builder.end_array ();
 
+            builder.set_member_name ("masters");
+            builder.begin_array ();
+            foreach (var master in pres.masters) {
+                builder.begin_object ();
+                builder.set_member_name ("id");
+                builder.add_string_value (master.id);
+                builder.set_member_name ("name");
+                builder.add_string_value (master.name);
+                builder.set_member_name ("background_hex");
+                builder.add_string_value (master.background_hex);
+                builder.set_member_name ("background_gradient");
+                builder.add_string_value (master.background_gradient);
+                builder.set_member_name ("title_font");
+                builder.add_string_value (master.title_font);
+                builder.set_member_name ("body_font");
+                builder.add_string_value (master.body_font);
+                builder.set_member_name ("accent_hex");
+                builder.add_string_value (master.accent_hex);
+                builder.set_member_name ("footer_text");
+                builder.add_string_value (master.footer_text);
+                builder.set_member_name ("show_slide_number");
+                builder.add_boolean_value (master.show_slide_number);
+                builder.set_member_name ("items");
+                builder.begin_array ();
+                foreach (var mit in master.items) {
+                    serialize_item (builder, mit);
+                }
+                builder.end_array ();
+                builder.end_object ();
+            }
+            builder.end_array ();
+
+            builder.set_member_name ("custom_layouts");
+            builder.begin_array ();
+            foreach (var layout in pres.custom_layouts) {
+                builder.begin_object ();
+                builder.set_member_name ("id");
+                builder.add_string_value (layout.id);
+                builder.set_member_name ("master_id");
+                builder.add_string_value (layout.master_id);
+                builder.set_member_name ("name");
+                builder.add_string_value (layout.name);
+                builder.set_member_name ("placeholders");
+                builder.begin_array ();
+                foreach (var ph in layout.placeholders) {
+                    serialize_item (builder, ph);
+                }
+                builder.end_array ();
+                builder.end_object ();
+            }
+            builder.end_array ();
+
+            builder.set_member_name ("bibliography");
+            builder.begin_array ();
+            foreach (var bib in pres.bibliography) {
+                builder.begin_object ();
+                builder.set_member_name ("key");
+                builder.add_string_value (bib.key);
+                builder.set_member_name ("entry_type");
+                builder.add_string_value (bib.entry_type);
+                builder.set_member_name ("author");
+                builder.add_string_value (bib.author);
+                builder.set_member_name ("title");
+                builder.add_string_value (bib.title);
+                builder.set_member_name ("year");
+                builder.add_string_value (bib.year);
+                builder.set_member_name ("venue");
+                builder.add_string_value (bib.venue);
+                builder.set_member_name ("doi");
+                builder.add_string_value (bib.doi);
+                builder.end_object ();
+            }
+            builder.end_array ();
+
             builder.set_member_name ("slides");
             builder.begin_array ();
             foreach (var slide in pres.slides) {
                 builder.begin_object ();
                 builder.set_member_name ("id");
                 builder.add_string_value (slide.id);
+                builder.set_member_name ("master_id");
+                builder.add_string_value (slide.master_id);
+                builder.set_member_name ("layout_id");
+                builder.add_string_value (slide.layout_id);
                 builder.set_member_name ("background_color");
                 builder.add_string_value (slide.background_color);
                 builder.set_member_name ("background_pattern");
@@ -497,56 +728,7 @@ namespace Belfalas.Services {
                 builder.set_member_name ("items");
                 builder.begin_array ();
                 foreach (var item in slide.items) {
-                    builder.begin_object ();
-                    builder.set_member_name ("id");
-                    builder.add_string_value (item.id);
-                    builder.set_member_name ("build_step");
-                    builder.add_int_value (item.build_step);
-                    builder.set_member_name ("build_animation");
-                    builder.add_string_value (item.build_animation.to_string ());
-                    builder.set_member_name ("build_duration_ms");
-                    builder.add_int_value (item.build_duration_ms);
-                    builder.set_member_name ("type");
-                    builder.add_string_value (item.item_type.to_string_id ());
-                    builder.set_member_name ("x");
-                    builder.add_double_value (item.x);
-                    builder.set_member_name ("y");
-                    builder.add_double_value (item.y);
-                    builder.set_member_name ("width");
-                    builder.add_double_value (item.width);
-                    builder.set_member_name ("height");
-                    builder.add_double_value (item.height);
-
-                    if (item.item_type == CanvasItemType.TEXT) {
-                        builder.set_member_name ("text");
-                        builder.add_string_value (item.text);
-                        builder.set_member_name ("font_family");
-                        builder.add_string_value (item.font_family);
-                        builder.set_member_name ("font_size");
-                        builder.add_int_value (item.font_size);
-                        builder.set_member_name ("font_style");
-                        builder.add_string_value (item.font_style);
-                        builder.set_member_name ("color");
-                        builder.add_string_value (item.color);
-                        builder.set_member_name ("justification");
-                        builder.add_int_value (item.justification);
-                        builder.set_member_name ("vertical_align");
-                        builder.add_int_value (item.vertical_align);
-                    } else if (item.item_type == CanvasItemType.SHAPE) {
-                        builder.set_member_name ("background_color");
-                        builder.add_string_value (item.background_color);
-                        builder.set_member_name ("border_radius");
-                        builder.add_int_value (item.border_radius);
-                    } else if (item.item_type == CanvasItemType.IMAGE) {
-                        builder.set_member_name ("asset_id");
-                        builder.add_string_value (item.asset_id);
-                        builder.set_member_name ("fit_mode");
-                        builder.add_string_value (item.fit_mode.to_string_id ());
-                        builder.set_member_name ("border_radius");
-                        builder.add_int_value (item.border_radius);
-                    }
-
-                    builder.end_object ();
+                    serialize_item (builder, item);
                 }
                 builder.end_array ();
                 builder.end_object ();
@@ -579,6 +761,10 @@ namespace Belfalas.Services {
                 builder.add_string_value (pres.beamer_deck.color_theme);
                 builder.set_member_name ("font_size_pt");
                 builder.add_int_value (pres.beamer_deck.font_size_pt);
+                builder.set_member_name ("handout_mode");
+                builder.add_boolean_value (pres.beamer_deck.handout_mode);
+                builder.set_member_name ("bib_source");
+                builder.add_string_value (pres.beamer_deck.bib_source);
                 builder.set_member_name ("per_page_notes");
                 builder.begin_object ();
                 foreach (var kv in pres.beamer_deck.per_page_notes.entries) {
@@ -595,6 +781,96 @@ namespace Belfalas.Services {
             gen.set_root (builder.get_root ());
             gen.pretty = true;
             return gen.to_data (null);
+        }
+
+        private static void serialize_item (Json.Builder builder, CanvasItemModel item) {
+            builder.begin_object ();
+            builder.set_member_name ("id");
+            builder.add_string_value (item.id);
+            builder.set_member_name ("build_step");
+            builder.add_int_value (item.build_step);
+            builder.set_member_name ("build_animation");
+            builder.add_string_value (item.build_animation.to_string ());
+            builder.set_member_name ("build_duration_ms");
+            builder.add_int_value (item.build_duration_ms);
+            builder.set_member_name ("type");
+            builder.add_string_value (item.item_type.to_string_id ());
+            builder.set_member_name ("x");
+            builder.add_double_value (item.x);
+            builder.set_member_name ("y");
+            builder.add_double_value (item.y);
+            builder.set_member_name ("width");
+            builder.add_double_value (item.width);
+            builder.set_member_name ("height");
+            builder.add_double_value (item.height);
+            builder.set_member_name ("rotation_deg");
+            builder.add_double_value (item.rotation_deg);
+            builder.set_member_name ("locked");
+            builder.add_boolean_value (item.locked);
+
+            if (item.item_type == CanvasItemType.TEXT || item.item_type == CanvasItemType.EQUATION ||
+                item.item_type == CanvasItemType.TABLE || item.item_type == CanvasItemType.CHART) {
+                builder.set_member_name ("text");
+                builder.add_string_value (item.text);
+                builder.set_member_name ("font_family");
+                builder.add_string_value (item.font_family);
+                builder.set_member_name ("font_size");
+                builder.add_int_value (item.font_size);
+                builder.set_member_name ("font_style");
+                builder.add_string_value (item.font_style);
+                builder.set_member_name ("color");
+                builder.add_string_value (item.color);
+                builder.set_member_name ("justification");
+                builder.add_int_value (item.justification);
+                builder.set_member_name ("vertical_align");
+                builder.add_int_value (item.vertical_align);
+            }
+            if (item.item_type == CanvasItemType.SHAPE || item.item_type == CanvasItemType.TABLE ||
+                item.item_type == CanvasItemType.CHART || item.item_type == CanvasItemType.EQUATION) {
+                builder.set_member_name ("background_color");
+                builder.add_string_value (item.background_color);
+                builder.set_member_name ("stroke_color");
+                builder.add_string_value (item.stroke_color);
+                builder.set_member_name ("stroke_width");
+                builder.add_double_value (item.stroke_width);
+                builder.set_member_name ("shape_kind");
+                builder.add_string_value (item.shape_kind);
+                builder.set_member_name ("border_radius");
+                builder.add_int_value (item.border_radius);
+            }
+            if (item.item_type == CanvasItemType.IMAGE || item.item_type == CanvasItemType.AUDIO ||
+                item.item_type == CanvasItemType.VIDEO) {
+                builder.set_member_name ("asset_id");
+                builder.add_string_value (item.asset_id);
+                builder.set_member_name ("media_asset_id");
+                builder.add_string_value (item.media_asset_id);
+                builder.set_member_name ("fit_mode");
+                builder.add_string_value (item.fit_mode.to_string_id ());
+                builder.set_member_name ("border_radius");
+                builder.add_int_value (item.border_radius);
+            }
+            if (item.latex_source != "") {
+                builder.set_member_name ("latex_source");
+                builder.add_string_value (item.latex_source);
+            }
+            if (item.table_json != "") {
+                builder.set_member_name ("table_json");
+                builder.add_string_value (item.table_json);
+            }
+            if (item.chart_json != "") {
+                builder.set_member_name ("chart_json");
+                builder.add_string_value (item.chart_json);
+            }
+            if (item.children.size > 0) {
+                builder.set_member_name ("children");
+                builder.begin_array ();
+                foreach (var child in item.children) {
+                    serialize_item (builder, child);
+                }
+                builder.end_array ();
+            }
+
+            builder.end_object ();
         }
     }
 }
