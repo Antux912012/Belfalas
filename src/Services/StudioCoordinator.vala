@@ -39,7 +39,6 @@ namespace Belfalas.Services {
         private WebStudioView? web_view = null;
         private BeamerStudioView? beamer_view = null;
         private ClipboardService clipboard;
-        private Gtk.Box? canvas_wrapper = null;
 
         public SlideTextureCache texture_cache { get; private set; }
         private Gee.HashMap<int, Gee.ArrayList<InkStroke>> slide_ink_strokes = new Gee.HashMap<int, Gee.ArrayList<InkStroke>> ();
@@ -123,6 +122,8 @@ namespace Belfalas.Services {
             if (canvas_view != null) return canvas_view;
 
             canvas_view = new CanvasView ();
+            canvas_view.hexpand = true;
+            canvas_view.vexpand = true;
             canvas_view.history = win.history;
             canvas_view.dark_stage = Settings.get_default ().canvas_dark_stage;
             canvas_view.selection_changed.connect ((item) => {
@@ -134,60 +135,6 @@ namespace Belfalas.Services {
                 }
                 win.mark_dirty ();
             });
-
-            // Compact Canvas insert toolbar above CanvasView
-            canvas_wrapper = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
-            var bar = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
-            bar.add_css_class ("toolbar");
-            bar.margin_start = 12;
-            bar.margin_end = 12;
-            bar.margin_top = 4;
-            bar.margin_bottom = 4;
-            bar.halign = Gtk.Align.CENTER;
-
-            var txt_btn = new Gtk.Button.with_label ("Text");
-            txt_btn.icon_name = "insert-text-symbolic";
-            txt_btn.action_name = "win.insert-text";
-
-            var shape_btn = new Gtk.Button.with_label ("Shape");
-            shape_btn.action_name = "win.insert-shape";
-
-            var img_btn = new Gtk.Button.with_label ("Image");
-            img_btn.action_name = "win.insert-image";
-
-            var eq_btn = new Gtk.Button.with_label ("Equation");
-            eq_btn.tooltip_text = "Open Math & Chemistry Studio";
-            eq_btn.action_name = "win.math-studio";
-
-            var tbl_btn = new Gtk.Button.with_label ("Table");
-            tbl_btn.action_name = "win.insert-table";
-
-            var chart_btn = new Gtk.Button.with_label ("Chart");
-            chart_btn.action_name = "win.insert-chart";
-
-            var mermaid_btn = new Gtk.Button.with_label ("Diagram");
-            mermaid_btn.tooltip_text = "Open Mermaid Diagram Studio";
-            mermaid_btn.action_name = "win.mermaid-studio";
-
-            var grid_btn = new Gtk.ToggleButton ();
-            grid_btn.icon_name = "view-grid-symbolic";
-            grid_btn.tooltip_text = "Toggle Alignment Grid";
-            grid_btn.active = Settings.get_default ().grid_enabled;
-            grid_btn.toggled.connect (() => {
-                Settings.get_default ().grid_enabled = grid_btn.active;
-                if (canvas_view != null) canvas_view.queue_draw ();
-            });
-
-            bar.append (txt_btn);
-            bar.append (shape_btn);
-            bar.append (img_btn);
-            bar.append (new Gtk.Separator (Gtk.Orientation.VERTICAL));
-            bar.append (eq_btn);
-            bar.append (tbl_btn);
-            bar.append (chart_btn);
-            bar.append (mermaid_btn);
-            bar.append (new Gtk.Separator (Gtk.Orientation.VERTICAL));
-            bar.append (grid_btn);
 
             var key_ctrl = new Gtk.EventControllerKey ();
             key_ctrl.key_pressed.connect ((keyval, keycode, state) => {
@@ -226,9 +173,7 @@ namespace Belfalas.Services {
             });
             canvas_view.add_controller (key_ctrl);
 
-            canvas_wrapper.append (bar);
-            canvas_wrapper.append (canvas_view);
-            win.set_engine_view (EngineKind.CANVAS, canvas_wrapper);
+            win.set_engine_view (EngineKind.CANVAS, canvas_view);
             return canvas_view;
         }
 
@@ -252,7 +197,19 @@ namespace Belfalas.Services {
 
         private void setup_actions () {
             var insert_text = new GLib.SimpleAction ("insert-text", null);
-            insert_text.activate.connect (() => insert_canvas_item (CanvasItemType.TEXT));
+            insert_text.activate.connect (() => {
+                var pres = win.presentation;
+                if (pres == null) return;
+                if (pres.engine == EngineKind.CANVAS) {
+                    insert_canvas_item (CanvasItemType.TEXT);
+                } else if (pres.engine == EngineKind.WEB_MARKDOWN && web_view != null) {
+                    web_view.insert_text_at_cursor ("\n\n---\n\n# New Slide\n\nContent here\n");
+                    win.mark_dirty ();
+                } else if (pres.engine == EngineKind.LATEX_BEAMER && beamer_view != null) {
+                    beamer_view.insert_text_at_cursor ("\n\\begin{frame}{New Slide}\n  \\begin{itemize}\n    \\item Point 1\n  \\end{itemize}\n\\end{frame}\n");
+                    win.mark_dirty ();
+                }
+            });
             win.add_action (insert_text);
 
             var insert_shape = new GLib.SimpleAction ("insert-shape", null);
@@ -260,7 +217,19 @@ namespace Belfalas.Services {
             win.add_action (insert_shape);
 
             var insert_image = new GLib.SimpleAction ("insert-image", null);
-            insert_image.activate.connect (() => prompt_insert_image (null));
+            insert_image.activate.connect (() => {
+                var pres = win.presentation;
+                if (pres == null) return;
+                if (pres.engine == EngineKind.CANVAS) {
+                    prompt_insert_image (null);
+                } else if (pres.engine == EngineKind.WEB_MARKDOWN && web_view != null) {
+                    web_view.insert_text_at_cursor ("\n![Figure Caption](figure.png)\n");
+                    win.mark_dirty ();
+                } else if (pres.engine == EngineKind.LATEX_BEAMER && beamer_view != null) {
+                    beamer_view.insert_text_at_cursor ("\n\\begin{figure}\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{figure.png}\n\\end{figure}\n");
+                    win.mark_dirty ();
+                }
+            });
             win.add_action (insert_image);
 
             var insert_equation = new GLib.SimpleAction ("insert-equation", null);
@@ -307,20 +276,30 @@ namespace Belfalas.Services {
             });
             win.add_action (back_act);
 
-            var toggle_grid = new GLib.SimpleAction ("toggle-grid", null);
-            toggle_grid.activate.connect (() => {
-                var s = Settings.get_default ();
-                s.grid_enabled = !s.grid_enabled;
+            var toggle_grid = new GLib.SimpleAction.stateful (
+                "toggle-grid",
+                null,
+                new GLib.Variant.boolean (Settings.get_default ().grid_enabled)
+            );
+            toggle_grid.change_state.connect ((val) => {
+                bool enabled = val.get_boolean ();
+                toggle_grid.set_state (val);
+                Settings.get_default ().grid_enabled = enabled;
                 if (canvas_view != null) canvas_view.queue_draw ();
-                win.show_toast (s.grid_enabled ? "Alignment grid shown" : "Alignment grid hidden");
+                win.show_toast (enabled ? "Alignment grid shown" : "Alignment grid hidden");
             });
             win.add_action (toggle_grid);
 
-            var toggle_snap = new GLib.SimpleAction ("toggle-snap", null);
-            toggle_snap.activate.connect (() => {
-                var s = Settings.get_default ();
-                s.snap_to_grid = !s.snap_to_grid;
-                win.show_toast (s.snap_to_grid ? "Snap to grid enabled" : "Snap to grid disabled");
+            var toggle_snap = new GLib.SimpleAction.stateful (
+                "toggle-snap",
+                null,
+                new GLib.Variant.boolean (Settings.get_default ().snap_to_grid)
+            );
+            toggle_snap.change_state.connect ((val) => {
+                bool enabled = val.get_boolean ();
+                toggle_snap.set_state (val);
+                Settings.get_default ().snap_to_grid = enabled;
+                win.show_toast (enabled ? "Snap to grid enabled" : "Snap to grid disabled");
             });
             win.add_action (toggle_snap);
 
@@ -352,6 +331,7 @@ namespace Belfalas.Services {
                 });
             });
             win.add_action (paste_act);
+            win.update_action_sensitivity ();
         }
 
         private void connect_signals () {

@@ -38,8 +38,8 @@ posix_dep = valac.find_library ('posix')
 m_dep = cc.find_library ('m', required: false)
 
 # UI dependencies
-gtk_dep = dependency ('gtk4', version: '>= 4.14')
-adw_dep = dependency ('libadwaita-1', version: '>= 1.5')
+gtk_dep = dependency ('gtk4', version: '>= 4.18')
+adw_dep = dependency ('libadwaita-1', version: '>= 1.8')
 gtksource_dep = dependency ('gtksourceview-5')
 webkit_dep = dependency ('webkitgtk-6.0')
 poppler_dep = dependency ('poppler-glib')

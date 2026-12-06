@@ -44,12 +44,21 @@ namespace Belfalas {
         private string current_engine_page = "canvas";
 
         private Gtk.ToggleButton slides_toggle_btn;
-        private Gtk.ToggleButton sorter_toggle_btn;
-        private Gtk.ToggleButton inspector_toggle_btn;
-        private Gtk.ToggleButton notes_toggle_btn;
+        private Gtk.ToggleButton collapse_ribbon_btn;
         private Gtk.Button elrond_btn;
         private Gtk.Button present_btn;
         private Adw.ButtonContent present_btn_content;
+        private Gtk.Stack title_stack;
+        private Gtk.Box ribbon_tabs_box;
+        private Gtk.ToggleButton? tab_btn_home = null;
+        private Gtk.ToggleButton? tab_btn_arrange = null;
+        private Gtk.Revealer ribbon_revealer;
+        private Gtk.ScrolledWindow ribbon_scroller;
+        private Gtk.Stack ribbon_stack;
+        private Gtk.DropDown? aspect_dropdown = null;
+        private bool syncing_aspect_dropdown = false;
+        private bool sorter_active = false;
+        private bool has_canvas_selection = false;
         private bool _compact = false;
         public bool compact {
             get { return _compact; }
@@ -58,6 +67,10 @@ namespace Belfalas {
                 _compact = value;
                 if (present_btn_content != null) {
                     present_btn_content.label = _compact ? "" : "Present";
+                }
+                if (ribbon_tabs_box != null) {
+                    if (_compact) ribbon_tabs_box.add_css_class ("compact-ribbon");
+                    else ribbon_tabs_box.remove_css_class ("compact-ribbon");
                 }
             }
         }
@@ -99,6 +112,7 @@ namespace Belfalas {
             setup_actions ();
             setup_ui ();
             setup_breakpoints ();
+            update_action_sensitivity ();
 
             close_request.connect (on_close_request);
         }
@@ -158,9 +172,98 @@ namespace Belfalas {
             palette_act.activate.connect (() => show_command_palette ());
             add_action (palette_act);
 
-            var sorter_act = new GLib.SimpleAction ("slide-sorter", null);
-            sorter_act.activate.connect (() => toggle_slide_sorter ());
+            var sorter_act = new GLib.SimpleAction.stateful ("slide-sorter", null, new GLib.Variant.boolean (false));
+            sorter_act.change_state.connect ((val) => {
+                set_sorter_active (val.get_boolean ());
+            });
             add_action (sorter_act);
+
+            var slides_act = new GLib.SimpleAction.stateful ("toggle-slides", null, new GLib.Variant.boolean (true));
+            slides_act.change_state.connect ((val) => {
+                bool active = val.get_boolean ();
+                slides_act.set_state (val);
+                if (left_split != null && left_split.show_sidebar != active) {
+                    left_split.show_sidebar = active;
+                }
+            });
+            add_action (slides_act);
+
+            var insp_act = new GLib.SimpleAction.stateful (
+                "toggle-inspector",
+                null,
+                new GLib.Variant.boolean (Belfalas.Services.Settings.get_default ().inspector_visible)
+            );
+            insp_act.change_state.connect ((val) => {
+                bool active = val.get_boolean ();
+                insp_act.set_state (val);
+                Belfalas.Services.Settings.get_default ().inspector_visible = active;
+                if (right_split != null && right_split.show_sidebar != active) {
+                    right_split.show_sidebar = active;
+                }
+            });
+            add_action (insp_act);
+
+            var notes_act = new GLib.SimpleAction.stateful ("toggle-notes", null, new GLib.Variant.boolean (false));
+            notes_act.change_state.connect ((val) => {
+                bool active = val.get_boolean ();
+                notes_act.set_state (val);
+                if (notes_bar != null && notes_bar.expanded != active) {
+                    notes_bar.expanded = active;
+                }
+            });
+            add_action (notes_act);
+
+            var ribbon_act = new GLib.SimpleAction.stateful (
+                "toggle-ribbon",
+                null,
+                new GLib.Variant.boolean (Belfalas.Services.Settings.get_default ().show_ribbon_toolbar)
+            );
+            ribbon_act.change_state.connect ((val) => {
+                bool show = val.get_boolean ();
+                ribbon_act.set_state (val);
+                Belfalas.Services.Settings.get_default ().show_ribbon_toolbar = show;
+                if (ribbon_revealer != null && presentation != null) {
+                    ribbon_revealer.reveal_child = show;
+                }
+            });
+            add_action (ribbon_act);
+
+            var dark_stage_act = new GLib.SimpleAction.stateful (
+                "toggle-dark-stage",
+                null,
+                new GLib.Variant.boolean (Belfalas.Services.Settings.get_default ().canvas_dark_stage)
+            );
+            dark_stage_act.change_state.connect ((val) => {
+                bool dark = val.get_boolean ();
+                dark_stage_act.set_state (val);
+                Belfalas.Services.Settings.get_default ().canvas_dark_stage = dark;
+                apply_stage_appearance ();
+            });
+            add_action (dark_stage_act);
+
+            var slide_new_act = new GLib.SimpleAction ("slide-new", null);
+            slide_new_act.activate.connect (() => add_slide (SlideLayoutKind.TITLE_BULLETS));
+            add_action (slide_new_act);
+
+            var slide_dup_act = new GLib.SimpleAction ("slide-duplicate", null);
+            slide_dup_act.activate.connect (() => {
+                if (presentation != null) duplicate_slide (presentation.current_slide_index);
+            });
+            add_action (slide_dup_act);
+
+            var slide_del_act = new GLib.SimpleAction ("slide-delete", null);
+            slide_del_act.activate.connect (() => {
+                if (presentation != null) delete_slide (presentation.current_slide_index);
+            });
+            add_action (slide_del_act);
+
+            var beamer_compile_act = new GLib.SimpleAction ("beamer-recompile", null);
+            beamer_compile_act.activate.connect (() => {
+                if (presentation != null && presentation.engine == EngineKind.LATEX_BEAMER) {
+                    beamer_compile_requested ();
+                }
+            });
+            add_action (beamer_compile_act);
 
             var find_act = new GLib.SimpleAction ("find-replace", null);
             find_act.activate.connect (() => open_find_replace ());
@@ -192,38 +295,76 @@ namespace Belfalas {
                 app.set_accels_for_action ("win.command-palette", { "<Control>k", "<Control><Shift>p" });
                 app.set_accels_for_action ("win.slide-sorter", { "<Control><Shift>o" });
                 app.set_accels_for_action ("win.find-replace", { "<Control>f", "<Control>h" });
+                app.set_accels_for_action ("win.toggle-ribbon", { "<Control>F1" });
             }
         }
 
         private void setup_ui () {
             var toolbar_view = new Adw.ToolbarView ();
+            toolbar_view.top_bar_style = Adw.ToolbarStyle.FLAT;
+
+            var top_master_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
 
             var header = new Adw.HeaderBar ();
             window_title = new Adw.WindowTitle ("Belfalas", "");
-            header.title_widget = window_title;
+
+            ribbon_stack = new Gtk.Stack () {
+                transition_type = Gtk.StackTransitionType.CROSSFADE
+            };
+
+            ribbon_tabs_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 2) {
+                valign = Gtk.Align.CENTER
+            };
+            ribbon_tabs_box.add_css_class ("belfalas-ribbon-tabs");
+
+            string[] categories = { "Home", "Insert", "Design", "Arrange", "View" };
+            Gtk.ToggleButton? first_tab = null;
+            foreach (string cat in categories) {
+                var tab_btn = new Gtk.ToggleButton.with_label (cat);
+                tab_btn.add_css_class ("ribbon-tab-btn");
+                if (cat == "Home") tab_btn_home = tab_btn;
+                if (cat == "Arrange") tab_btn_arrange = tab_btn;
+
+                if (first_tab == null) {
+                    first_tab = tab_btn;
+                    tab_btn.active = true;
+                } else {
+                    tab_btn.group = first_tab;
+                }
+
+                string target_cat = cat;
+                tab_btn.toggled.connect (() => {
+                    if (tab_btn.active) {
+                        ribbon_stack.visible_child_name = target_cat;
+                        if (presentation != null && ribbon_revealer != null && !ribbon_revealer.reveal_child) {
+                            activate_action ("toggle-ribbon", null);
+                        }
+                    }
+                });
+                ribbon_tabs_box.append (tab_btn);
+            }
+
+            title_stack = new Gtk.Stack () {
+                transition_type = Gtk.StackTransitionType.CROSSFADE
+            };
+            title_stack.add_named (window_title, "welcome");
+            title_stack.add_named (ribbon_tabs_box, "studio");
+            title_stack.visible_child_name = "welcome";
+            header.title_widget = title_stack;
 
             slides_toggle_btn = new Gtk.ToggleButton ();
             slides_toggle_btn.icon_name = "sidebar-show-symbolic";
             slides_toggle_btn.tooltip_text = "Toggle Slides Sidebar";
-            slides_toggle_btn.active = true;
+            slides_toggle_btn.action_name = "win.toggle-slides";
             slides_toggle_btn.visible = false;
             header.pack_start (slides_toggle_btn);
 
-            sorter_toggle_btn = new Gtk.ToggleButton ();
-            sorter_toggle_btn.icon_name = "view-grid-symbolic";
-            sorter_toggle_btn.tooltip_text = "Slide Sorter (Ctrl+Shift+O)";
-            sorter_toggle_btn.visible = false;
-            sorter_toggle_btn.toggled.connect (() => {
-                set_sorter_active (sorter_toggle_btn.active);
-            });
-            header.pack_start (sorter_toggle_btn);
-
             undo_btn = new Gtk.Button.from_icon_name ("edit-undo-symbolic");
-            undo_btn.tooltip_text = "Undo";
+            undo_btn.tooltip_text = "Undo (Ctrl+Z)";
             undo_btn.action_name = "win.undo";
 
             redo_btn = new Gtk.Button.from_icon_name ("edit-redo-symbolic");
-            redo_btn.tooltip_text = "Redo";
+            redo_btn.tooltip_text = "Redo (Ctrl+Shift+Z)";
             redo_btn.action_name = "win.redo";
 
             undo_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
@@ -267,18 +408,13 @@ namespace Belfalas {
             menu_btn.primary = true;
             header.pack_end (menu_btn);
 
-            inspector_toggle_btn = new Gtk.ToggleButton ();
-            inspector_toggle_btn.icon_name = "sidebar-show-right-symbolic";
-            inspector_toggle_btn.tooltip_text = "Toggle Inspector";
-            inspector_toggle_btn.active = Belfalas.Services.Settings.get_default ().inspector_visible;
-            inspector_toggle_btn.visible = false;
-            header.pack_end (inspector_toggle_btn);
-
-            notes_toggle_btn = new Gtk.ToggleButton ();
-            notes_toggle_btn.icon_name = "view-list-symbolic";
-            notes_toggle_btn.tooltip_text = "Toggle Speaker Notes";
-            notes_toggle_btn.visible = false;
-            header.pack_end (notes_toggle_btn);
+            collapse_ribbon_btn = new Gtk.ToggleButton ();
+            collapse_ribbon_btn.icon_name = "view-more-symbolic";
+            collapse_ribbon_btn.add_css_class ("flat");
+            collapse_ribbon_btn.tooltip_text = "Show / Hide Ribbon Toolbar (Ctrl+F1)";
+            collapse_ribbon_btn.action_name = "win.toggle-ribbon";
+            collapse_ribbon_btn.visible = false;
+            header.pack_end (collapse_ribbon_btn);
 
             var elrond_icon = new Gtk.Image.from_resource ("/io/github/Antux912012/Belfalas/icons/ai-elrond.png");
             elrond_icon.pixel_size = 18;
@@ -302,7 +438,31 @@ namespace Belfalas {
             present_btn.visible = false;
             header.pack_end (present_btn);
 
-            toolbar_view.add_top_bar (header);
+            top_master_box.append (header);
+
+            // Tier 2: Collapsible Ribbon Deck
+            ribbon_stack.add_named (build_home_ribbon (), "Home");
+            ribbon_stack.add_named (build_insert_ribbon (), "Insert");
+            ribbon_stack.add_named (build_design_ribbon (), "Design");
+            ribbon_stack.add_named (build_arrange_ribbon (), "Arrange");
+            ribbon_stack.add_named (build_view_ribbon (), "View");
+
+            ribbon_scroller = new Gtk.ScrolledWindow () {
+                vscrollbar_policy = Gtk.PolicyType.NEVER,
+                hscrollbar_policy = Gtk.PolicyType.AUTOMATIC,
+                propagate_natural_height = true
+            };
+            ribbon_scroller.add_css_class ("ribbon-deck");
+            ribbon_scroller.child = ribbon_stack;
+
+            ribbon_revealer = new Gtk.Revealer () {
+                transition_type = Gtk.RevealerTransitionType.SLIDE_DOWN,
+                reveal_child = false
+            };
+            ribbon_revealer.child = ribbon_scroller;
+            top_master_box.append (ribbon_revealer);
+
+            toolbar_view.add_top_bar (top_master_box);
 
             // Main Stack: "welcome" vs "studio"
             main_stack = new Gtk.Stack ();
@@ -394,7 +554,6 @@ namespace Belfalas {
             elrond_panel.close_requested.connect (() => {
                 if (right_stack != null) right_stack.visible_child_name = "inspector";
                 right_split.show_sidebar = false;
-                inspector_toggle_btn.active = false;
             });
             elrond_panel.open_settings_requested.connect (() => {
                 var app = application as Application;
@@ -500,12 +659,26 @@ namespace Belfalas {
             left_split.content = right_split;
             main_stack.add_named (left_split, "studio");
 
-            slides_toggle_btn.bind_property ("active", left_split, "show-sidebar", GLib.BindingFlags.BIDIRECTIONAL | GLib.BindingFlags.SYNC_CREATE);
-            inspector_toggle_btn.bind_property ("active", right_split, "show-sidebar", GLib.BindingFlags.BIDIRECTIONAL | GLib.BindingFlags.SYNC_CREATE);
-            inspector_toggle_btn.toggled.connect (() => {
-                Belfalas.Services.Settings.get_default ().inspector_visible = inspector_toggle_btn.active;
+            left_split.notify["show-sidebar"].connect (() => {
+                var act = lookup_action ("toggle-slides") as GLib.SimpleAction;
+                if (act != null && act.state.get_boolean () != left_split.show_sidebar) {
+                    act.set_state (new GLib.Variant.boolean (left_split.show_sidebar));
+                }
             });
-            notes_toggle_btn.bind_property ("active", notes_bar, "expanded", GLib.BindingFlags.BIDIRECTIONAL | GLib.BindingFlags.SYNC_CREATE);
+            right_split.notify["show-sidebar"].connect (() => {
+                bool vis = right_split.show_sidebar;
+                Belfalas.Services.Settings.get_default ().inspector_visible = vis;
+                var act = lookup_action ("toggle-inspector") as GLib.SimpleAction;
+                if (act != null && act.state.get_boolean () != vis) {
+                    act.set_state (new GLib.Variant.boolean (vis));
+                }
+            });
+            notes_bar.notify["expanded"].connect (() => {
+                var act = lookup_action ("toggle-notes") as GLib.SimpleAction;
+                if (act != null && act.state.get_boolean () != notes_bar.expanded) {
+                    act.set_state (new GLib.Variant.boolean (notes_bar.expanded));
+                }
+            });
 
             toast_overlay = new Adw.ToastOverlay ();
             toast_overlay.child = main_stack;
@@ -534,6 +707,15 @@ namespace Belfalas {
             }
             if (engine_stack != null) {
                 engine_stack.transition_duration = duration;
+            }
+            if (ribbon_stack != null) {
+                ribbon_stack.transition_duration = duration;
+            }
+            if (ribbon_revealer != null) {
+                ribbon_revealer.transition_duration = duration;
+            }
+            if (title_stack != null) {
+                title_stack.transition_duration = duration;
             }
         }
 
@@ -569,6 +751,8 @@ namespace Belfalas {
         }
 
         public void set_selected_item (CanvasItemModel? item) {
+            has_canvas_selection = (item != null);
+            update_action_sensitivity ();
             if (presentation == null) return;
             SlideModel? slide = (presentation.current_slide_index >= 0 &&
                                  presentation.current_slide_index < presentation.slides.size)
@@ -588,6 +772,13 @@ namespace Belfalas {
         }
 
         public void apply_stage_appearance () {
+            var act = lookup_action ("toggle-dark-stage") as GLib.SimpleAction;
+            if (act != null) {
+                bool dark = Belfalas.Services.Settings.get_default ().canvas_dark_stage;
+                if (act.state.get_boolean () != dark) {
+                    act.set_state (new GLib.Variant.boolean (dark));
+                }
+            }
             stage_appearance_changed ();
         }
 
@@ -601,7 +792,6 @@ namespace Belfalas {
             elrond_panel.set_context (presentation, cur_slide, history);
             right_stack.visible_child_name = "elrond";
             right_split.show_sidebar = true;
-            inspector_toggle_btn.active = true;
             elrond_panel.focus_input ();
         }
 
@@ -756,12 +946,14 @@ namespace Belfalas {
 
         private void toggle_slide_sorter () {
             if (presentation == null) return;
-            set_sorter_active (!sorter_toggle_btn.active);
+            set_sorter_active (!sorter_active);
         }
 
         private void set_sorter_active (bool active) {
-            if (sorter_toggle_btn.active != active) {
-                sorter_toggle_btn.active = active;
+            sorter_active = active;
+            var act = lookup_action ("slide-sorter") as GLib.SimpleAction;
+            if (act != null && act.state.get_boolean () != active) {
+                act.set_state (new GLib.Variant.boolean (active));
             }
             if (active && presentation != null) {
                 var coord = coordinator as StudioCoordinator;
@@ -1130,16 +1322,24 @@ namespace Belfalas {
             registered_uri = new_uri;
 
             main_stack.visible_child_name = "studio";
+            if (title_stack != null) title_stack.visible_child_name = "studio";
             present_btn.visible = true;
             elrond_btn.visible = true;
-            sorter_toggle_btn.visible = true;
-            inspector_toggle_btn.visible = true;
-            notes_toggle_btn.visible = true;
+            collapse_ribbon_btn.visible = true;
 
             bool is_canvas = (pres.engine == EngineKind.CANVAS);
             slides_toggle_btn.visible = is_canvas;
             left_split.show_sidebar = is_canvas;
             undo_box.visible = is_canvas;
+            if (!is_canvas && tab_btn_home != null && tab_btn_arrange != null && tab_btn_arrange.active) {
+                tab_btn_home.active = true;
+            }
+            if (ribbon_revealer != null) {
+                ribbon_revealer.reveal_child = Belfalas.Services.Settings.get_default ().show_ribbon_toolbar;
+            }
+            sync_aspect_dropdown ();
+            has_canvas_selection = false;
+            update_action_sensitivity ();
 
             slide_sidebar.set_presentation (pres);
             select_slide (pres.current_slide_index);
@@ -1701,6 +1901,283 @@ namespace Belfalas {
             });
             alert.present (this);
             return true;
+        }
+
+        private Gtk.Box build_ribbon_row () {
+            var box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 4) {
+                valign = Gtk.Align.CENTER,
+                margin_top = 2,
+                margin_bottom = 2
+            };
+            return box;
+        }
+
+        private Gtk.Widget build_home_ribbon () {
+            var box = build_ribbon_row ();
+
+            var btn_new = RibbonFactory.create_tool_button ("document-new-symbolic", "New", "New Presentation (Ctrl+N)", false, false, "win.new");
+            var btn_open = RibbonFactory.create_tool_button ("document-open-symbolic", "Open", "Open or Import (Ctrl+O)", false, false, "win.open");
+            var btn_save = RibbonFactory.create_tool_button ("document-save-symbolic", "Save", "Save Presentation (Ctrl+S)", false, false, "win.save");
+            var btn_export = RibbonFactory.create_tool_button ("document-send-symbolic", "Export", "Export Presentation", false, false, "win.export");
+            box.append (RibbonFactory.create_linked_group ({ btn_new, btn_open, btn_save, btn_export }));
+            box.append (RibbonFactory.create_vseparator ());
+
+            var btn_slide_new = RibbonFactory.create_tool_button ("list-add-symbolic", "New Slide", "Add New Slide", false, false, "win.slide-new");
+            var btn_slide_dup = RibbonFactory.create_tool_button ("edit-copy-symbolic", "Duplicate", "Duplicate Current Slide", false, false, "win.slide-duplicate");
+            var btn_slide_del = RibbonFactory.create_tool_button ("edit-delete-symbolic", "Delete", "Delete Current Slide", false, false, "win.slide-delete");
+            box.append (RibbonFactory.create_linked_group ({ btn_slide_new, btn_slide_dup, btn_slide_del }));
+            box.append (RibbonFactory.create_vseparator ());
+
+            var btn_find = RibbonFactory.create_tool_button ("edit-find-symbolic", "Find", "Find & Replace (Ctrl+F)", false, false, "win.find-replace");
+            var btn_sorter = RibbonFactory.create_tool_button ("view-grid-symbolic", "Sorter", "Slide Sorter (Ctrl+Shift+O)", true, false, "win.slide-sorter");
+            var btn_palette = RibbonFactory.create_tool_button ("system-search-symbolic", "Palette", "Command Palette (Ctrl+K)", false, false, "win.command-palette");
+            box.append (RibbonFactory.create_linked_group ({ btn_find, btn_sorter, btn_palette }));
+
+            return box;
+        }
+
+        private Gtk.Widget build_insert_ribbon () {
+            var box = build_ribbon_row ();
+
+            var btn_text = RibbonFactory.create_tool_button ("insert-text-symbolic", "Text", "Insert Text / Slide Block", false, false, "win.insert-text");
+            var btn_shape = RibbonFactory.create_tool_button ("draw-rectangle-symbolic", "Shape", "Insert Shape (Canvas)", false, false, "win.insert-shape");
+            var btn_image = RibbonFactory.create_tool_button ("insert-image-symbolic", "Image", "Insert Image", false, false, "win.insert-image");
+            box.append (RibbonFactory.create_linked_group ({ btn_text, btn_shape, btn_image }));
+            box.append (RibbonFactory.create_vseparator ());
+
+            var btn_eq = RibbonFactory.create_tool_button ("accessories-calculator-symbolic", "Equation", "Math & Chemistry Studio", false, false, "win.math-studio");
+            var btn_tbl = RibbonFactory.create_tool_button ("view-grid-symbolic", "Table", "Insert Table (Canvas)", false, false, "win.insert-table");
+            var btn_chart = RibbonFactory.create_tool_button ("view-statistics-symbolic", "Chart", "Insert Chart (Canvas)", false, false, "win.insert-chart");
+            var btn_diag = RibbonFactory.create_tool_button ("network-workgroup-symbolic", "Diagram", "Mermaid Diagram Studio", false, false, "win.mermaid-studio");
+            box.append (RibbonFactory.create_linked_group ({ btn_eq, btn_tbl, btn_chart, btn_diag }));
+            box.append (RibbonFactory.create_vseparator ());
+
+            var btn_cite = RibbonFactory.create_tool_button ("accessories-dictionary-symbolic", "Citation", "Bibliography & Citations", false, false, "win.citation-picker");
+            box.append (btn_cite);
+
+            return box;
+        }
+
+        private Gtk.Widget build_design_ribbon () {
+            var box = build_ribbon_row ();
+
+            var theme_popover = build_theme_popover ();
+            var btn_theme = RibbonFactory.create_tool_button ("applications-graphics-symbolic", "Theme", "Apply Presentation Theme", false, false, null, theme_popover);
+            var layout_popover = build_layout_popover ();
+            var btn_layout = RibbonFactory.create_tool_button ("view-paged-symbolic", "Layout", "Apply Canvas Slide Layout", false, false, null, layout_popover);
+            box.append (RibbonFactory.create_linked_group ({ btn_theme, btn_layout }));
+            box.append (RibbonFactory.create_vseparator ());
+
+            var ar_list = new Gtk.StringList ({ "16:9", "16:10", "4:3" });
+            aspect_dropdown = new Gtk.DropDown (ar_list, null) {
+                valign = Gtk.Align.CENTER,
+                tooltip_text = "Slide Aspect Ratio"
+            };
+            aspect_dropdown.add_css_class ("ribbon-dropdown");
+            aspect_dropdown.notify["selected"].connect (() => {
+                if (syncing_aspect_dropdown || presentation == null) return;
+                AspectRatio next_ar = AspectRatio.RATIO_16_9;
+                if (aspect_dropdown.selected == 1) next_ar = AspectRatio.RATIO_16_10;
+                else if (aspect_dropdown.selected == 2) next_ar = AspectRatio.RATIO_4_3;
+                if (presentation.aspect_ratio == next_ar) return;
+                presentation.aspect_ratio = next_ar;
+                mark_dirty ();
+                slide_sidebar.refresh ();
+                if (presentation.engine == EngineKind.CANVAS) {
+                    slide_selection_changed (presentation.current_slide_index);
+                } else if (presentation.engine == EngineKind.WEB_MARKDOWN) {
+                    web_theme_update_requested ();
+                } else if (presentation.engine == EngineKind.LATEX_BEAMER) {
+                    beamer_compile_requested ();
+                }
+                show_toast ("Aspect ratio: " + next_ar.display_name ());
+            });
+            box.append (aspect_dropdown);
+            box.append (RibbonFactory.create_vseparator ());
+
+            var btn_dark_stage = RibbonFactory.create_tool_button ("weather-clear-night-symbolic", "Dark Stage", "Toggle Dark Stage Backdrop", true, Belfalas.Services.Settings.get_default ().canvas_dark_stage, "win.toggle-dark-stage");
+            var btn_grid = RibbonFactory.create_tool_button ("view-grid-symbolic", "Grid", "Toggle Alignment Grid", true, Belfalas.Services.Settings.get_default ().grid_enabled, "win.toggle-grid");
+            var btn_snap = RibbonFactory.create_tool_button ("snap-to-grid-symbolic", "Snap", "Toggle Snap to Grid", true, Belfalas.Services.Settings.get_default ().snap_to_grid, "win.toggle-snap");
+            box.append (RibbonFactory.create_linked_group ({ btn_dark_stage, btn_grid, btn_snap }));
+            box.append (RibbonFactory.create_vseparator ());
+
+            var btn_compile = RibbonFactory.create_tool_button ("view-refresh-symbolic", "Compile PDF", "Recompile LaTeX Beamer Deck", false, false, "win.beamer-recompile");
+            box.append (btn_compile);
+
+            return box;
+        }
+
+        private Gtk.Widget build_arrange_ribbon () {
+            var box = build_ribbon_row ();
+
+            var btn_group = RibbonFactory.create_tool_button ("object-group-symbolic", "Group", "Group Selection (Ctrl+G)", false, false, "win.group-items");
+            var btn_ungroup = RibbonFactory.create_tool_button ("object-ungroup-symbolic", "Ungroup", "Ungroup Selection (Ctrl+Shift+G)", false, false, "win.ungroup-items");
+            var btn_lock = RibbonFactory.create_tool_button ("changes-prevent-symbolic", "Lock", "Lock / Unlock Item (Ctrl+L)", false, false, "win.lock-item");
+            box.append (RibbonFactory.create_linked_group ({ btn_group, btn_ungroup, btn_lock }));
+            box.append (RibbonFactory.create_vseparator ());
+
+            var btn_fwd = RibbonFactory.create_tool_button ("go-up-symbolic", "Forward", "Bring Forward (Ctrl+])", false, false, "win.bring-forward");
+            var btn_back = RibbonFactory.create_tool_button ("go-down-symbolic", "Backward", "Send Backward (Ctrl+[)", false, false, "win.send-backward");
+            box.append (RibbonFactory.create_linked_group ({ btn_fwd, btn_back }));
+            box.append (RibbonFactory.create_vseparator ());
+
+            var btn_copy = RibbonFactory.create_tool_button ("edit-copy-symbolic", "Copy", "Copy Item (Ctrl+C)", false, false, "win.copy-item");
+            var btn_paste = RibbonFactory.create_tool_button ("edit-paste-symbolic", "Paste", "Paste Item (Ctrl+V)", false, false, "win.paste-item");
+            var btn_del = RibbonFactory.create_tool_button ("edit-delete-symbolic", "Delete", "Delete Item (Del)", false, false, "win.delete-item");
+            box.append (RibbonFactory.create_linked_group ({ btn_copy, btn_paste, btn_del }));
+
+            return box;
+        }
+
+        private Gtk.Widget build_view_ribbon () {
+            var box = build_ribbon_row ();
+
+            var btn_slides = RibbonFactory.create_tool_button ("sidebar-show-symbolic", "Slides", "Toggle Slides Sidebar", true, true, "win.toggle-slides");
+            var btn_insp = RibbonFactory.create_tool_button ("sidebar-show-right-symbolic", "Inspector", "Toggle Inspector Sidebar", true, Belfalas.Services.Settings.get_default ().inspector_visible, "win.toggle-inspector");
+            var btn_notes = RibbonFactory.create_tool_button ("view-list-symbolic", "Notes", "Toggle Speaker Notes", true, false, "win.toggle-notes");
+            var btn_sorter = RibbonFactory.create_tool_button ("view-grid-symbolic", "Sorter", "Toggle Slide Sorter (Ctrl+Shift+O)", true, false, "win.slide-sorter");
+            box.append (RibbonFactory.create_linked_group ({ btn_slides, btn_insp, btn_notes, btn_sorter }));
+            box.append (RibbonFactory.create_vseparator ());
+
+            var btn_elrond = RibbonFactory.create_tool_button ("system-run-symbolic", "Elrond AI", "Open Elrond AI Assistant (Ctrl+Shift+E)", false, false, "win.elrond-ai");
+            var btn_start = RibbonFactory.create_tool_button ("media-playback-start-symbolic", "From Beginning", "Present from First Slide (Shift+F5)", false, false, "win.present-from-beginning");
+            box.append (RibbonFactory.create_linked_group ({ btn_elrond, btn_start }));
+
+            return box;
+        }
+
+        private Gtk.Popover build_theme_popover () {
+            var popover = new Gtk.Popover ();
+            var list_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 2) {
+                margin_top = 6,
+                margin_bottom = 6,
+                margin_start = 6,
+                margin_end = 6
+            };
+            foreach (var preset in ThemePreset.get_all ()) {
+                var btn = new Gtk.Button.with_label (preset.name);
+                btn.add_css_class ("flat");
+                var lbl = btn.child as Gtk.Label;
+                if (lbl != null) lbl.xalign = 0.0f;
+                ThemePreset p = preset;
+                btn.clicked.connect (() => {
+                    popover.popdown ();
+                    apply_theme_from_ribbon (p);
+                });
+                list_box.append (btn);
+            }
+            popover.child = list_box;
+            return popover;
+        }
+
+        private Gtk.Popover build_layout_popover () {
+            var popover = new Gtk.Popover ();
+            var list_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 2) {
+                margin_top = 6,
+                margin_bottom = 6,
+                margin_start = 6,
+                margin_end = 6
+            };
+            foreach (var kind in SlideLayoutKind.all ()) {
+                var btn = new Gtk.Button.with_label (kind.display_name ());
+                btn.add_css_class ("flat");
+                var lbl = btn.child as Gtk.Label;
+                if (lbl != null) lbl.xalign = 0.0f;
+                SlideLayoutKind k = kind;
+                btn.clicked.connect (() => {
+                    popover.popdown ();
+                    apply_layout_from_ribbon (k);
+                });
+                list_box.append (btn);
+            }
+            popover.child = list_box;
+            return popover;
+        }
+
+        private void apply_theme_from_ribbon (ThemePreset preset) {
+            if (presentation == null) return;
+            if (presentation.engine == EngineKind.CANVAS) {
+                var cmd = ThemeProjector.build_canvas_theme_command (presentation, preset);
+                history.push_and_execute (cmd);
+                slide_sidebar.refresh ();
+                slide_selection_changed (presentation.current_slide_index);
+            } else if (presentation.engine == EngineKind.WEB_MARKDOWN && presentation.web_deck != null) {
+                presentation.theme_id = preset.id;
+                presentation.web_deck.theme_id = preset.id;
+                presentation.web_deck.theme_overrides.clear ();
+                mark_dirty ();
+                web_theme_update_requested ();
+            } else if (presentation.engine == EngineKind.LATEX_BEAMER && presentation.beamer_deck != null) {
+                presentation.theme_id = preset.id;
+                presentation.beamer_deck.theme_id = preset.id;
+                mark_dirty ();
+                beamer_compile_requested ();
+            }
+            show_toast ("Applied theme: " + preset.name);
+        }
+
+        private void apply_layout_from_ribbon (SlideLayoutKind layout) {
+            if (presentation == null || presentation.engine != EngineKind.CANVAS) return;
+            if (presentation.current_slide_index < 0 || presentation.current_slide_index >= presentation.slides.size) return;
+            var theme = ThemePreset.get_by_id (presentation.theme_id);
+            var templated = SlideLayoutPreset.create_canvas_slide (layout, presentation.aspect_ratio, theme);
+            var cur = presentation.slides[presentation.current_slide_index];
+            cur.items.clear ();
+            foreach (var it in templated.items) {
+                cur.items.add (it.clone_item ());
+            }
+            mark_dirty ();
+            slide_sidebar.refresh ();
+            slide_selection_changed (presentation.current_slide_index);
+            show_toast ("Applied layout: " + layout.display_name ());
+        }
+
+        private void sync_aspect_dropdown () {
+            if (aspect_dropdown == null || presentation == null) return;
+            syncing_aspect_dropdown = true;
+            if (presentation.aspect_ratio == AspectRatio.RATIO_16_10) aspect_dropdown.selected = 1;
+            else if (presentation.aspect_ratio == AspectRatio.RATIO_4_3) aspect_dropdown.selected = 2;
+            else aspect_dropdown.selected = 0;
+            syncing_aspect_dropdown = false;
+        }
+
+        public void update_action_sensitivity () {
+            bool has_pres = (presentation != null);
+            bool is_canvas = (has_pres && presentation.engine == EngineKind.CANVAS);
+            bool is_beamer = (has_pres && presentation.engine == EngineKind.LATEX_BEAMER);
+
+            string[] studio_actions = {
+                "save", "save-as", "export", "present", "present-from-beginning",
+                "find-replace", "slide-sorter", "elrond-ai", "toggle-ribbon",
+                "toggle-inspector", "toggle-notes", "insert-text", "insert-image",
+                "math-studio", "mermaid-studio", "citation-picker"
+            };
+            foreach (string name in studio_actions) {
+                var act = lookup_action (name) as GLib.SimpleAction;
+                if (act != null) act.set_enabled (has_pres);
+            }
+
+            string[] canvas_actions = {
+                "slide-new", "slide-duplicate", "slide-delete", "toggle-slides",
+                "insert-shape", "insert-table", "insert-chart",
+                "toggle-grid", "toggle-snap", "paste-item"
+            };
+            foreach (string name in canvas_actions) {
+                var act = lookup_action (name) as GLib.SimpleAction;
+                if (act != null) act.set_enabled (is_canvas);
+            }
+
+            string[] sel_actions = {
+                "group-items", "ungroup-items", "lock-item",
+                "bring-forward", "send-backward", "copy-item", "delete-item"
+            };
+            foreach (string name in sel_actions) {
+                var act = lookup_action (name) as GLib.SimpleAction;
+                if (act != null) act.set_enabled (is_canvas && has_canvas_selection);
+            }
+
+            var beamer_act = lookup_action ("beamer-recompile") as GLib.SimpleAction;
+            if (beamer_act != null) beamer_act.set_enabled (is_beamer);
         }
 
         public override void dispose () {

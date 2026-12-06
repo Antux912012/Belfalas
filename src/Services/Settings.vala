@@ -47,6 +47,7 @@ namespace Belfalas.Services {
         private bool _snap_to_grid = false;
         private int _export_png_dpi = 150;
         private int _handout_slides_per_page = 4;
+        private bool _show_ribbon_toolbar = true;
         private string[] _recent_files = {};
 
         public static Settings get_default () {
@@ -287,6 +288,14 @@ namespace Belfalas.Services {
                 int normalized = (value == 2 || value == 4 || value == 6) ? value : 4;
                 if (has_key ("handout-slides-per-page")) schema.set_int ("handout-slides-per-page", normalized);
                 _handout_slides_per_page = normalized;
+            }
+        }
+
+        public bool show_ribbon_toolbar {
+            get { return has_key ("show-ribbon-toolbar") ? schema.get_boolean ("show-ribbon-toolbar") : _show_ribbon_toolbar; }
+            set {
+                if (has_key ("show-ribbon-toolbar")) schema.set_boolean ("show-ribbon-toolbar", value);
+                _show_ribbon_toolbar = value;
             }
         }
 

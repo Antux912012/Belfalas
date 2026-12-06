@@ -223,7 +223,7 @@ namespace Belfalas {
         private void apply_accent_color_css (string accent_name) {
             if (accent_css_provider == null) return;
             string hex = Belfalas.Widgets.AccentColorSelectorWidget.get_hex_color (accent_name);
-            string css = "@define-color accent_color %s;\n@define-color accent_bg_color %s;\n".printf (hex, hex);
+            string css = ":root {\n  --accent-color: %s;\n  --accent-bg-color: %s;\n}\n".printf (hex, hex);
             accent_css_provider.load_from_string (css);
         }
 
@@ -356,73 +356,45 @@ namespace Belfalas {
         }
 
         public void show_shortcuts_dialog () {
-            var win = (Gtk.ShortcutsWindow) GLib.Object.new (
-                typeof (Gtk.ShortcutsWindow),
-                transient_for: active_window,
-                modal: true
-            );
+            var dlg = new Adw.ShortcutsDialog ();
 
-            var section = (Gtk.ShortcutsSection) GLib.Object.new (
-                typeof (Gtk.ShortcutsSection),
-                section_name: "shortcuts",
-                title: "Shortcuts",
-                max_height: 12
-            );
+            var file_section = new Adw.ShortcutsSection ("File & Navigation");
+            file_section.add (new Adw.ShortcutsItem ("Command Palette", "<Control>k <Control><Shift>p"));
+            file_section.add (new Adw.ShortcutsItem ("New Presentation", "<Control>n"));
+            file_section.add (new Adw.ShortcutsItem ("Open or Import", "<Control>o"));
+            file_section.add (new Adw.ShortcutsItem ("Save Presentation", "<Control>s"));
+            file_section.add (new Adw.ShortcutsItem ("Save As", "<Control><Shift>s"));
+            file_section.add (new Adw.ShortcutsItem ("Find & Replace", "<Control>f"));
+            file_section.add (new Adw.ShortcutsItem ("Toggle Ribbon Toolbar", "<Control>F1"));
+            file_section.add (new Adw.ShortcutsItem ("Toggle Slide Sorter", "<Control><Shift>o"));
+            file_section.add (new Adw.ShortcutsItem ("Elrond AI Panel", "<Control><Shift>e"));
+            file_section.add (new Adw.ShortcutsItem ("Preferences", "<Control>comma"));
+            file_section.add (new Adw.ShortcutsItem ("Quit", "<Control>q"));
+            dlg.add (file_section);
 
-            var file_group = (Gtk.ShortcutsGroup) GLib.Object.new (
-                typeof (Gtk.ShortcutsGroup),
-                title: "File & Navigation"
-            );
-            file_group.add_shortcut (make_shortcut ("Command Palette", "<Control>k <Control><Shift>p"));
-            file_group.add_shortcut (make_shortcut ("New Presentation", "<Control>n"));
-            file_group.add_shortcut (make_shortcut ("Open or Import", "<Control>o"));
-            file_group.add_shortcut (make_shortcut ("Save Presentation", "<Control>s"));
-            file_group.add_shortcut (make_shortcut ("Save As", "<Control><Shift>s"));
-            file_group.add_shortcut (make_shortcut ("Find & Replace", "<Control>f"));
-            file_group.add_shortcut (make_shortcut ("Toggle Slide Sorter", "<Control><Shift>o"));
-            file_group.add_shortcut (make_shortcut ("Elrond AI Panel", "<Control><Shift>e"));
-            file_group.add_shortcut (make_shortcut ("Preferences", "<Control>comma"));
-            file_group.add_shortcut (make_shortcut ("Quit", "<Control>q"));
-            section.add_group (file_group);
+            var canvas_section = new Adw.ShortcutsSection ("Canvas Authoring");
+            canvas_section.add (new Adw.ShortcutsItem ("Undo", "<Control>z"));
+            canvas_section.add (new Adw.ShortcutsItem ("Redo", "<Control><Shift>z"));
+            canvas_section.add (new Adw.ShortcutsItem ("Group Selection", "<Control>g"));
+            canvas_section.add (new Adw.ShortcutsItem ("Ungroup Selection", "<Control><Shift>g"));
+            canvas_section.add (new Adw.ShortcutsItem ("Lock / Unlock Item", "<Control>l"));
+            canvas_section.add (new Adw.ShortcutsItem ("Bring Forward", "<Control>bracketright"));
+            canvas_section.add (new Adw.ShortcutsItem ("Send Backward", "<Control>bracketleft"));
+            dlg.add (canvas_section);
 
-            var canvas_group = (Gtk.ShortcutsGroup) GLib.Object.new (
-                typeof (Gtk.ShortcutsGroup),
-                title: "Canvas Authoring"
-            );
-            canvas_group.add_shortcut (make_shortcut ("Undo", "<Control>z"));
-            canvas_group.add_shortcut (make_shortcut ("Redo", "<Control><Shift>z"));
-            canvas_group.add_shortcut (make_shortcut ("Group Selection", "<Control>g"));
-            canvas_group.add_shortcut (make_shortcut ("Ungroup Selection", "<Control><Shift>g"));
-            canvas_group.add_shortcut (make_shortcut ("Lock / Unlock Item", "<Control>l"));
-            canvas_group.add_shortcut (make_shortcut ("Bring Forward", "<Control>bracketright"));
-            canvas_group.add_shortcut (make_shortcut ("Send Backward", "<Control>bracketleft"));
-            section.add_group (canvas_group);
+            var present_section = new Adw.ShortcutsSection ("Presenter Cockpit");
+            present_section.add (new Adw.ShortcutsItem ("Start Presentation", "F5"));
+            present_section.add (new Adw.ShortcutsItem ("Start from Beginning", "<Shift>F5"));
+            present_section.add (new Adw.ShortcutsItem ("Next Slide / Step", "Right space Page_Down"));
+            present_section.add (new Adw.ShortcutsItem ("Previous Slide / Step", "Left Page_Up"));
+            present_section.add (new Adw.ShortcutsItem ("Blackout Screen", "b period"));
+            present_section.add (new Adw.ShortcutsItem ("Whiteout Screen", "w comma"));
+            present_section.add (new Adw.ShortcutsItem ("Toggle Laser Pointer", "l"));
+            present_section.add (new Adw.ShortcutsItem ("Jump to Slide (Presenter)", "g"));
+            present_section.add (new Adw.ShortcutsItem ("Exit Presentation", "Escape"));
+            dlg.add (present_section);
 
-            var present_group = (Gtk.ShortcutsGroup) GLib.Object.new (
-                typeof (Gtk.ShortcutsGroup),
-                title: "Presenter Cockpit"
-            );
-            present_group.add_shortcut (make_shortcut ("Start Presentation", "F5"));
-            present_group.add_shortcut (make_shortcut ("Start from Beginning", "<Shift>F5"));
-            present_group.add_shortcut (make_shortcut ("Next Slide / Step", "Right space Page_Down"));
-            present_group.add_shortcut (make_shortcut ("Previous Slide / Step", "Left Page_Up"));
-            present_group.add_shortcut (make_shortcut ("Blackout Screen", "b period"));
-            present_group.add_shortcut (make_shortcut ("Whiteout Screen", "w comma"));
-            present_group.add_shortcut (make_shortcut ("Toggle Laser Pointer", "l"));
-            present_group.add_shortcut (make_shortcut ("Jump to Slide (Presenter)", "g"));
-            present_group.add_shortcut (make_shortcut ("Exit Presentation", "Escape"));
-            section.add_group (present_group);
-
-            win.add_section (section);
-            win.present ();
-        }
-
-        private static Gtk.ShortcutsShortcut make_shortcut (string title, string accel) {
-            return (Gtk.ShortcutsShortcut) Object.new (
-                typeof (Gtk.ShortcutsShortcut),
-                title: title,
-                accelerator: accel
-            );
+            dlg.present (active_window);
         }
 
         public void show_preferences_dialog () {

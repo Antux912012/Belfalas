@@ -134,6 +134,7 @@ app_sources = files (
     'Widgets/MermaidFlowStudioDialog.vala',
     'Widgets/CitationPickerDialog.vala',
     'Widgets/TourDialog.vala',
+    'Widgets/RibbonFactory.vala',
     'Widgets/AudienceWindow.vala',
     'Widgets/PresenterWindow.vala',
 )

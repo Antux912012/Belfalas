@@ -105,5 +105,9 @@
       <default>4</default>
       <summary>Default slides per page for PDF handout export (2, 4, or 6)</summary>
     </key>
+    <key name="show-ribbon-toolbar" type="b">
+      <default>true</default>
+      <summary>Show the top ribbon toolbar in studio mode</summary>
+    </key>
   </schema>
 </schemalist>
