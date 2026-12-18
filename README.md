@@ -95,3 +95,9 @@ PROJECT_DIR=/home/antonio/Projects/Belfalas /home/antonio/Projects/debian-vala-b
 - **Belfalas** is licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** — see [COPYING](COPYING).
 - Based on concepts and `.spice` format compatibility from **Spice-Up** (© 2016–2021 Felipe Escoto).
 - Background pattern PNGs in `data/patterns/` are from SubtlePatterns.com under `CC-BY-SA-3.0` — see [data/patterns/LISENCE.txt](data/patterns/LISENCE.txt).
+
+---
+
+<p align="center">
+  <a href="https://lounge.ai/@antux912012"><img src="https://lounge.ai/api/badge/antux912012" alt="Antonio De Gaetano on AI Lounge" height="28"></a>
+</p>
