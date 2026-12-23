@@ -194,6 +194,20 @@ namespace Belfalas.Services {
             return null;
         }
 
+        private static string? safe_json_string (Json.Object obj, string member) {
+            if (!obj.has_member (member) || obj.get_null_member (member)) return null;
+            var node = obj.get_member (member);
+            if (node == null || node.get_node_type () != Json.NodeType.VALUE) return null;
+            return node.get_string ();
+        }
+
+        private static Json.Object? safe_json_object (Json.Object obj, string member) {
+            if (!obj.has_member (member) || obj.get_null_member (member)) return null;
+            var node = obj.get_member (member);
+            if (node == null || node.get_node_type () != Json.NodeType.OBJECT) return null;
+            return node.get_object ();
+        }
+
         public static string[] select_gguf_files (string tree_json, string[] preferred_quants) throws GLib.Error {
             var parser = new Json.Parser ();
             parser.load_from_data (tree_json, -1);
@@ -205,12 +219,13 @@ namespace Belfalas.Services {
             var files = new Gee.ArrayList<string> ();
             var tree = root.get_array ();
             for (uint i = 0; i < tree.get_length (); i++) {
-                var entry = tree.get_object_element (i);
-                if (!entry.has_member ("path")) {
+                var elem = tree.get_element (i);
+                if (elem == null || elem.get_node_type () != Json.NodeType.OBJECT) {
                     continue;
                 }
-                string path = entry.get_string_member ("path");
-                if (path.down ().has_suffix (".gguf")) {
+                var entry = elem.get_object ();
+                string? path = safe_json_string (entry, "path");
+                if (path != null && path.down ().has_suffix (".gguf")) {
                     files.add (path);
                 }
             }
@@ -347,7 +362,7 @@ namespace Belfalas.Services {
                             "Hugging Face download failed (HTTP %u %s).".printf (message.status_code, message.reason_phrase)
                         );
                     }
-                    output = part_file.create (FileCreateFlags.PRIVATE, cancellable);
+                    output = part_file.replace (null, false, FileCreateFlags.PRIVATE | FileCreateFlags.REPLACE_DESTINATION, cancellable);
                     uint64 file_downloaded = 0;
                     while (true) {
                         Bytes chunk = yield input.read_bytes_async (262144, Priority.DEFAULT, cancellable);
@@ -438,30 +453,35 @@ namespace Belfalas.Services {
             var metadata_by_path = new Gee.HashMap<string, LocalModelFileInfo> ();
             var entries = root.get_array ();
             for (uint i = 0; i < entries.get_length (); i++) {
-                var entry = entries.get_object_element (i);
-                if (entry.has_member ("path") && entry.has_member ("size")) {
-                    var metadata = new LocalModelFileInfo ();
-                    int64 size = entry.get_int_member ("size");
-                    if (size <= 0) {
-                        continue;
-                    }
-                    metadata.size = (uint64) size;
-                    if (entry.has_member ("lfs")) {
-                        var lfs = entry.get_object_member ("lfs");
-                        if (lfs.has_member ("oid")) {
-                            string oid = lfs.get_string_member ("oid");
-                            metadata.sha256 = oid.has_prefix ("sha256:")
-                                ? oid.substring ("sha256:".length) : oid;
-                        }
-                    }
-                    if (entry.has_member ("lastCommit")) {
-                        var commit = entry.get_object_member ("lastCommit");
-                        if (commit.has_member ("id")) {
-                            metadata.revision = commit.get_string_member ("id");
-                        }
-                    }
-                    metadata_by_path.set (entry.get_string_member ("path"), metadata);
+                var elem = entries.get_element (i);
+                if (elem == null || elem.get_node_type () != Json.NodeType.OBJECT) continue;
+                var entry = elem.get_object ();
+                string? path = safe_json_string (entry, "path");
+                if (path == null || !entry.has_member ("size") || entry.get_null_member ("size")) continue;
+                var size_node = entry.get_member ("size");
+                if (size_node == null || size_node.get_node_type () != Json.NodeType.VALUE) continue;
+                int64 size = size_node.get_int ();
+                if (size <= 0) {
+                    continue;
                 }
+                var metadata = new LocalModelFileInfo ();
+                metadata.size = (uint64) size;
+                var lfs = safe_json_object (entry, "lfs");
+                if (lfs != null) {
+                    string? oid = safe_json_string (lfs, "oid");
+                    if (oid != null) {
+                        metadata.sha256 = oid.has_prefix ("sha256:")
+                            ? oid.substring ("sha256:".length) : oid;
+                    }
+                }
+                var commit = safe_json_object (entry, "lastCommit");
+                if (commit != null) {
+                    string? rev = safe_json_string (commit, "id");
+                    if (rev != null) {
+                        metadata.revision = rev;
+                    }
+                }
+                metadata_by_path.set (path, metadata);
             }
             return metadata_by_path;
         }

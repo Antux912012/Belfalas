@@ -59,5 +59,37 @@ Second bullet
         assert (rendered_export.html.contains ("data:image/png;base64,"));
     });
 
+    Test.add_func ("/markdown/sanitizer-xss-hardening", () => {
+        string css = "body { color: red; } </Style><script>alert(1)</script> @import url(https://evil.test/x.css);";
+        string safe_css = MarkdownRenderer.sanitize_css (css);
+        assert (!safe_css.down ().contains ("</style"));
+        assert (!safe_css.down ().contains ("@import"));
+
+        string nested = "<scr<script>ipt>alert(1)</script>";
+        string safe_nested = MarkdownRenderer.sanitize_html (nested);
+        assert (!safe_nested.down ().contains ("<script"));
+
+        string slash_on = "<img/onerror=alert(1) src=\"x\">";
+        string safe_slash = MarkdownRenderer.sanitize_html (slash_on);
+        assert (!safe_slash.down ().contains ("onerror"));
+
+        string srcdoc_iframe = "<iframe srcdoc=\"<script>alert(1)</script>\"></iframe><div srcdoc=evil>ok</div>";
+        string safe_srcdoc = MarkdownRenderer.sanitize_html (srcdoc_iframe);
+        assert (!safe_srcdoc.down ().contains ("<iframe"));
+        assert (!safe_srcdoc.down ().contains ("srcdoc"));
+
+        string tags = "<svg onload=alert(1)><circle/></svg><meta http-equiv=\"refresh\" content=\"0\"><base href=\"https://evil.test/\"><form action=\"javascript:alert(1)\"></form>";
+        string safe_tags = MarkdownRenderer.sanitize_html (tags);
+        assert (!safe_tags.down ().contains ("<svg"));
+        assert (!safe_tags.down ().contains ("<meta"));
+        assert (!safe_tags.down ().contains ("<base"));
+        assert (!safe_tags.down ().contains ("<form"));
+
+        string entity_uri = "<a href=\"&#106;avascript:alert(1)\">click</a><a href=\"&#x6a;avascript:alert(2)\">x</a><img src=\"data:image/svg+xml;base64,PHN2Zz4=\">";
+        string safe_uri = MarkdownRenderer.sanitize_html (entity_uri);
+        assert (!safe_uri.down ().contains ("javascript:"));
+        assert (!safe_uri.down ().contains ("data:image/svg+xml"));
+    });
+
     return Test.run ();
 }

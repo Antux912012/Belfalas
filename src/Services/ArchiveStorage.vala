@@ -12,6 +12,7 @@ namespace Belfalas.Services {
         private const size_t MAX_ASSET_BYTES = 50 * 1024 * 1024;
         private const size_t MAX_TOTAL_BYTES = 200 * 1024 * 1024;
         private const int MAX_ENTRIES = 1000;
+        private const int MAX_GROUP_DEPTH = 32;
 
         private static bool is_allowed_path (string? path, out size_t max_bytes) {
             max_bytes = 0;
@@ -183,8 +184,13 @@ namespace Belfalas.Services {
             }
 
             foreach (var kv in entries.entries) {
+                string? fname = null;
                 if (kv.key.has_prefix ("assets/")) {
-                    string fname = kv.key.substring ("assets/".length);
+                    fname = kv.key.substring ("assets/".length);
+                } else if (kv.key.has_prefix ("fonts/")) {
+                    fname = kv.key.substring ("fonts/".length);
+                }
+                if (fname != null && fname.length > 0) {
                     string id = fname;
                     int dot = fname.last_index_of_char ('.');
                     if (dot > 0) id = fname.substring (0, dot);
@@ -205,6 +211,19 @@ namespace Belfalas.Services {
                     if (snode.get_node_type () != Json.NodeType.OBJECT) continue;
                     pres.slides.add (parse_slide (snode.get_object ()));
                 }
+            }
+
+            if (pres.engine == EngineKind.CANVAS) {
+                if (pres.slides.size > 0) {
+                    pres.current_slide_index = pres.current_slide_index.clamp (0, pres.slides.size - 1);
+                    pres.preview_slide_index = pres.preview_slide_index.clamp (0, pres.slides.size - 1);
+                } else {
+                    pres.current_slide_index = 0;
+                    pres.preview_slide_index = 0;
+                }
+            } else {
+                if (pres.current_slide_index < 0) pres.current_slide_index = 0;
+                if (pres.preview_slide_index < 0) pres.preview_slide_index = 0;
             }
 
             if (obj.has_member ("masters") && !obj.get_null_member ("masters") &&
@@ -330,11 +349,15 @@ namespace Belfalas.Services {
             return (int) node.get_int ();
         }
 
+        private static double finite_double (double val, double fallback) {
+            return val.is_finite () ? val : fallback;
+        }
+
         private static double json_double (Json.Object obj, string member, double fallback) {
             if (!obj.has_member (member) || obj.get_null_member (member)) return fallback;
             var node = obj.get_member (member);
             if (node == null || node.get_node_type () != Json.NodeType.VALUE) return fallback;
-            return node.get_double ();
+            return finite_double (node.get_double (), fallback);
         }
 
         private static bool json_bool (Json.Object obj, string member, bool fallback) {
@@ -420,7 +443,7 @@ namespace Belfalas.Services {
             return slide;
         }
 
-        private static CanvasItemModel parse_item (Json.Object iobj) {
+        private static CanvasItemModel parse_item (Json.Object iobj, int depth = 0) {
             var type = CanvasItemType.from_string_id (
                 json_str (iobj, "type", "text")
             );
@@ -431,11 +454,11 @@ namespace Belfalas.Services {
                 json_str (iobj, "build_animation", "appear")
             );
             item.build_duration_ms = json_int (iobj, "build_duration_ms", 250).clamp (50, 5000);
-            item.x = json_double (iobj, "x", item.x);
-            item.y = json_double (iobj, "y", item.y);
-            item.width = Math.fmax (40.0, json_double (iobj, "width", item.width));
-            item.height = Math.fmax (40.0, json_double (iobj, "height", item.height));
-            item.rotation_deg = json_double (iobj, "rotation_deg", 0.0);
+            item.x = finite_double (json_double (iobj, "x", item.x), item.x);
+            item.y = finite_double (json_double (iobj, "y", item.y), item.y);
+            item.width = Math.fmax (40.0, finite_double (json_double (iobj, "width", item.width), item.width));
+            item.height = Math.fmax (40.0, finite_double (json_double (iobj, "height", item.height), item.height));
+            item.rotation_deg = finite_double (json_double (iobj, "rotation_deg", 0.0), 0.0);
             item.locked = json_bool (iobj, "locked", false);
 
             item.text = json_str (iobj, "text", item.text);
@@ -448,7 +471,7 @@ namespace Belfalas.Services {
 
             item.background_color = json_str (iobj, "background_color", item.background_color);
             item.stroke_color = json_str (iobj, "stroke_color", item.stroke_color);
-            item.stroke_width = Math.fmax (0.0, json_double (iobj, "stroke_width", item.stroke_width));
+            item.stroke_width = Math.fmax (0.0, finite_double (json_double (iobj, "stroke_width", item.stroke_width), item.stroke_width));
             item.shape_kind = json_str (iobj, "shape_kind", item.shape_kind);
             item.border_radius = json_int (iobj, "border_radius", item.border_radius).clamp (0, 50);
 
@@ -459,11 +482,12 @@ namespace Belfalas.Services {
             item.table_json = json_str (iobj, "table_json", item.table_json);
             item.chart_json = json_str (iobj, "chart_json", item.chart_json);
 
-            if (iobj.has_member ("children") && !iobj.get_null_member ("children") &&
+            if (depth < MAX_GROUP_DEPTH &&
+                iobj.has_member ("children") && !iobj.get_null_member ("children") &&
                 iobj.get_member ("children").get_node_type () == Json.NodeType.ARRAY) {
                 foreach (var cnode in iobj.get_array_member ("children").get_elements ()) {
                     if (cnode.get_node_type () == Json.NodeType.OBJECT) {
-                        item.children.add (parse_item (cnode.get_object ()));
+                        item.children.add (parse_item (cnode.get_object (), depth + 1));
                     }
                 }
             }

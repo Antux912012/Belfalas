@@ -14,9 +14,11 @@ platforms:
 apps:
   belfalas:
     command: usr/bin/io.github.Antux912012.Belfalas
+    desktop: usr/share/applications/io.github.Antux912012.Belfalas.desktop
     common-id: io.github.Antux912012.Belfalas
     extensions: [gnome]
     plugs:
+      - gsettings
       - home
       - network
       - removable-media
@@ -58,4 +60,13 @@ parts:
       - libgee-0.8-2
       - libgtksourceview-5-0
       - libpoppler-glib8t64
-      - libwebkitgtk-6.0-4
+    prime:
+      - -usr/lib/*/libglib-2.0*
+      - -usr/lib/*/libgobject-2.0*
+      - -usr/lib/*/libgio-2.0*
+      - -usr/lib/*/libgtk-4*
+      - -usr/lib/*/libadwaita-1*
+      - -usr/lib/*/libwebkitgtk-6.0*
+      - -usr/lib/*/libjavascriptcoregtk-6.0*
+      - -usr/share/doc
+      - -usr/share/man

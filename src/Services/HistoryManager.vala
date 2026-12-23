@@ -227,34 +227,53 @@ namespace Belfalas.Services {
         }
 
         public override void execute () {
-            pres.slides.insert (index, slide);
+            int insert_idx = index.clamp (0, pres.slides.size);
+            pres.slides.insert (insert_idx, slide);
+            index = insert_idx;
         }
 
         public override void undo () {
-            if (index >= 0 && index < pres.slides.size) {
-                pres.slides.remove_at (index);
+            if (!pres.slides.remove (slide)) {
+                if (index >= 0 && index < pres.slides.size) {
+                    pres.slides.remove_at (index);
+                }
             }
         }
     }
 
     public class RemoveSlideCommand : UndoableCommand {
         private Presentation pres;
-        private SlideModel slide;
+        private SlideModel? slide;
         private int index;
 
         public RemoveSlideCommand (Presentation pres, int index) {
             base ("Remove Slide");
             this.pres = pres;
-            this.index = index;
-            this.slide = pres.slides[index];
+            if (index >= 0 && index < pres.slides.size) {
+                this.index = index;
+                this.slide = pres.slides[index];
+            } else {
+                this.index = -1;
+                this.slide = null;
+            }
         }
 
         public override void execute () {
-            pres.slides.remove_at (index);
+            if (slide == null) return;
+            int current_idx = pres.slides.index_of (slide);
+            if (current_idx >= 0) {
+                index = current_idx;
+                pres.slides.remove_at (current_idx);
+            } else if (index >= 0 && index < pres.slides.size) {
+                slide = pres.slides[index];
+                pres.slides.remove_at (index);
+            }
         }
 
         public override void undo () {
-            pres.slides.insert (index.clamp (0, pres.slides.size), slide);
+            if (slide == null) return;
+            int insert_idx = (index >= 0) ? index.clamp (0, pres.slides.size) : pres.slides.size;
+            pres.slides.insert (insert_idx, slide);
         }
     }
 

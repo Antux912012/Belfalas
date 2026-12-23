@@ -31,6 +31,9 @@ namespace Belfalas.Services {
         private static GLib.Regex? dangerous_uri_regex = null;
         private static GLib.Regex? asset_src_regex = null;
         private static GLib.Regex? css_url_regex = null;
+        private static GLib.Regex? css_close_style_regex = null;
+        private static GLib.Regex? css_import_regex = null;
+        private static GLib.Regex? html_entity_regex = null;
         private static GLib.Regex? safe_filename_regex = null;
 
         private static void ensure_init () {
@@ -45,13 +48,16 @@ namespace Belfalas.Services {
             if (notes_regex == null) {
                 try {
                     notes_regex = new GLib.Regex ("<!--\\s*notes:\\s*([\\s\\S]*?)-->", GLib.RegexCompileFlags.CASELESS);
-                    script_regex = new GLib.Regex ("<script\\b[^>]*>[\\s\\S]*?</script>|<script\\b[^>]*/>", GLib.RegexCompileFlags.CASELESS);
-                    style_tag_regex = new GLib.Regex ("<style\\b[^>]*>[\\s\\S]*?</style>|<style\\b[^>]*/>", GLib.RegexCompileFlags.CASELESS);
-                    dangerous_tag_regex = new GLib.Regex ("<(?:iframe|object|embed)\\b[^>]*>[\\s\\S]*?</(?:iframe|object|embed)>|<(?:iframe|object|embed)\\b[^>]*/?>", GLib.RegexCompileFlags.CASELESS);
-                    on_attr_regex = new GLib.Regex ("\\s+on[a-zA-Z]+\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+)", GLib.RegexCompileFlags.CASELESS);
+                    script_regex = new GLib.Regex ("<script\\b[^>]*>[\\s\\S]*?</script\\s*>|</?script\\b[^>]*>", GLib.RegexCompileFlags.CASELESS);
+                    style_tag_regex = new GLib.Regex ("<style\\b[^>]*>[\\s\\S]*?</style\\s*>|</?style\\b[^>]*>", GLib.RegexCompileFlags.CASELESS);
+                    dangerous_tag_regex = new GLib.Regex ("<(?:iframe|object|embed|svg|math|form|template)\\b[^>]*>[\\s\\S]*?</(?:iframe|object|embed|svg|math|form|template)\\s*>|</?(?:iframe|object|embed|svg|math|meta|base|link|form|template)\\b[^>]*>", GLib.RegexCompileFlags.CASELESS);
+                    on_attr_regex = new GLib.Regex ("(?:[\\s/]+)(?:on[a-zA-Z]+|srcdoc)\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+)", GLib.RegexCompileFlags.CASELESS);
                     dangerous_uri_regex = new GLib.Regex ("((?:href|src|action|formaction|xlink:href)\\s*=\\s*)(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", GLib.RegexCompileFlags.CASELESS);
                     asset_src_regex = new GLib.Regex ("((?:src|href)\\s*=\\s*[\"'])(assets/[a-zA-Z0-9._-]+\\.[a-zA-Z0-9]{1,8})([\"'])", GLib.RegexCompileFlags.CASELESS);
                     css_url_regex = new GLib.Regex ("(url\\(\\s*[\"']?)(assets/[a-zA-Z0-9._-]+\\.[a-zA-Z0-9]{1,8})([\"']?\\s*\\))", GLib.RegexCompileFlags.CASELESS);
+                    css_close_style_regex = new GLib.Regex ("</\\s*style", GLib.RegexCompileFlags.CASELESS);
+                    css_import_regex = new GLib.Regex ("@import\\b", GLib.RegexCompileFlags.CASELESS);
+                    html_entity_regex = new GLib.Regex ("&#(?:[xX]([0-9a-fA-F]+)|([0-9]+));?|&(colon|newline|tab|amp|lt|gt|quot|apos|nbsp);", GLib.RegexCompileFlags.CASELESS);
                     safe_filename_regex = new GLib.Regex ("^[a-zA-Z0-9_-][a-zA-Z0-9._-]*\\.[a-zA-Z0-9]{1,8}$");
                 } catch (GLib.RegexError e) {
                     warning ("Regex init error: %s", e.message);
@@ -755,10 +761,51 @@ namespace Belfalas.Services {
             return html;
         }
 
+        private static string decode_html_entities (string raw) {
+            if (!raw.contains ("&") || html_entity_regex == null) return raw;
+            try {
+                return html_entity_regex.replace_eval (raw, -1, 0, 0, (mi, res) => {
+                    string? hex = mi.fetch (1);
+                    string? dec = mi.fetch (2);
+                    string? named = mi.fetch (3);
+                    if (hex != null && hex.length > 0) {
+                        uint64 code = 0;
+                        if (uint64.try_parse (hex, out code, null, 16) && code > 0 && code <= 0x10FFFF) {
+                            res.append (((unichar) code).to_string ());
+                            return false;
+                        }
+                    } else if (dec != null && dec.length > 0) {
+                        uint64 code = 0;
+                        if (uint64.try_parse (dec, out code, null, 10) && code > 0 && code <= 0x10FFFF) {
+                            res.append (((unichar) code).to_string ());
+                            return false;
+                        }
+                    } else if (named != null && named.length > 0) {
+                        switch (named.down ()) {
+                            case "colon": res.append_c (':'); return false;
+                            case "newline": res.append_c ('\n'); return false;
+                            case "tab": res.append_c ('\t'); return false;
+                            case "amp": res.append_c ('&'); return false;
+                            case "lt": res.append_c ('<'); return false;
+                            case "gt": res.append_c ('>'); return false;
+                            case "quot": res.append_c ('"'); return false;
+                            case "apos": res.append_c ('\''); return false;
+                            case "nbsp": res.append_c (' '); return false;
+                        }
+                    }
+                    res.append (mi.fetch (0));
+                    return false;
+                });
+            } catch (GLib.RegexError e) {
+                return raw;
+            }
+        }
+
         private static bool is_dangerous_uri (string raw_val) {
+            string decoded = decode_html_entities (raw_val);
             var cleaned = new StringBuilder ();
-            for (int i = 0; i < raw_val.length; i++) {
-                char c = raw_val[i];
+            for (int i = 0; i < decoded.length; i++) {
+                char c = decoded[i];
                 if (c > ' ' && c != 0x7f) {
                     cleaned.append_c (c);
                 }
@@ -766,38 +813,43 @@ namespace Belfalas.Services {
             string lower = cleaned.str.down ();
             return lower.has_prefix ("javascript:") ||
                    lower.has_prefix ("vbscript:") ||
-                   lower.has_prefix ("data:text/html");
+                   lower.has_prefix ("data:text/html") ||
+                   lower.has_prefix ("data:image/svg+xml");
         }
 
         public static string sanitize_html (string html) {
             ensure_init ();
             string clean = html;
             try {
-                if (script_regex != null) {
-                    clean = script_regex.replace (clean, -1, 0, "");
-                }
-                if (style_tag_regex != null) {
-                    clean = style_tag_regex.replace (clean, -1, 0, "");
-                }
-                if (dangerous_tag_regex != null) {
-                    clean = dangerous_tag_regex.replace (clean, -1, 0, "");
-                }
-                if (on_attr_regex != null) {
-                    clean = on_attr_regex.replace (clean, -1, 0, "");
-                }
-                if (dangerous_uri_regex != null) {
-                    clean = dangerous_uri_regex.replace_eval (clean, -1, 0, 0, (mi, res) => {
-                        string? val = mi.fetch (2);
-                        if (val == null || val.length == 0) val = mi.fetch (3);
-                        if (val == null || val.length == 0) val = mi.fetch (4);
-                        if (val != null && is_dangerous_uri (val)) {
-                            res.append (mi.fetch (1));
-                            res.append ("\"#\"");
-                        } else {
-                            res.append (mi.fetch (0));
-                        }
-                        return false;
-                    });
+                for (int pass = 0; pass < 5; pass++) {
+                    string prev = clean;
+                    if (script_regex != null) {
+                        clean = script_regex.replace (clean, -1, 0, "");
+                    }
+                    if (style_tag_regex != null) {
+                        clean = style_tag_regex.replace (clean, -1, 0, "");
+                    }
+                    if (dangerous_tag_regex != null) {
+                        clean = dangerous_tag_regex.replace (clean, -1, 0, "");
+                    }
+                    if (on_attr_regex != null) {
+                        clean = on_attr_regex.replace (clean, -1, 0, " ");
+                    }
+                    if (dangerous_uri_regex != null) {
+                        clean = dangerous_uri_regex.replace_eval (clean, -1, 0, 0, (mi, res) => {
+                            string? val = mi.fetch (2);
+                            if (val == null || val.length == 0) val = mi.fetch (3);
+                            if (val == null || val.length == 0) val = mi.fetch (4);
+                            if (val != null && is_dangerous_uri (val)) {
+                                res.append (mi.fetch (1));
+                                res.append ("\"#\"");
+                            } else {
+                                res.append (mi.fetch (0));
+                            }
+                            return false;
+                        });
+                    }
+                    if (clean == prev) break;
                 }
             } catch (GLib.RegexError e) {
                 warning ("Sanitize regex error: %s", e.message);
@@ -1141,8 +1193,20 @@ namespace Belfalas.Services {
         }
 
         public static string sanitize_css (string css) {
-            // Prevent </style> breakout from user theme.css
-            return css.replace ("</style", "/* </style */").replace ("</STYLE", "/* </STYLE */");
+            // Prevent </style> breakout and external @import from user theme.css
+            ensure_init ();
+            string clean = css;
+            try {
+                if (css_close_style_regex != null) {
+                    clean = css_close_style_regex.replace (clean, -1, 0, "/* blocked-close-style */");
+                }
+                if (css_import_regex != null) {
+                    clean = css_import_regex.replace (clean, -1, 0, "/* blocked-import */");
+                }
+            } catch (GLib.RegexError e) {
+                clean = clean.replace ("</style", "/* blocked-close-style */").replace ("</STYLE", "/* blocked-close-style */");
+            }
+            return clean;
         }
 
         public static string build_deck_html (

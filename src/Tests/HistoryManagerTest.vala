@@ -46,5 +46,43 @@ int main (string[] args) {
         assert (undo_count == HistoryManager.MAX_DEPTH);
     });
 
+    Test.add_func ("/history/slide-command-bounds-safety", () => {
+        var pres = new Presentation (EngineKind.CANVAS);
+        var s0 = new SlideModel ();
+        pres.slides.add (s0);
+
+        // Out-of-bounds RemoveSlideCommand must not crash
+        var bad_neg = new RemoveSlideCommand (pres, -1);
+        bad_neg.execute ();
+        bad_neg.undo ();
+        assert (pres.slides.size == 1);
+
+        var bad_high = new RemoveSlideCommand (pres, 99);
+        bad_high.execute ();
+        bad_high.undo ();
+        assert (pres.slides.size == 1);
+
+        // Out-of-bounds AddSlideCommand clamps safely
+        var s1 = new SlideModel ();
+        var add_cmd = new AddSlideCommand (pres, s1, 999);
+        add_cmd.execute ();
+        assert (pres.slides.size == 2);
+        assert (pres.slides[1] == s1);
+        add_cmd.undo ();
+        assert (pres.slides.size == 1);
+        assert (pres.slides[0] == s0);
+
+        // RemoveSlideCommand tracks slide reference even if indices shift
+        pres.slides.add (s1);
+        var rem_s1 = new RemoveSlideCommand (pres, 1);
+        pres.slides.insert (0, new SlideModel ()); // s1 is now at index 2
+        rem_s1.execute ();
+        assert (pres.slides.size == 2);
+        assert (!pres.slides.contains (s1));
+        rem_s1.undo ();
+        assert (pres.slides.size == 3);
+        assert (pres.slides.contains (s1));
+    });
+
     return Test.run ();
 }

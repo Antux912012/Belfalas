@@ -923,6 +923,18 @@ section.slide img { max-width: 100%; max-height: 65vh; object-fit: contain; }
                     null
                 );
 
+                string bib_text = BeamerCompiler.build_bib_file (pres);
+                if (bib_text.strip ().length > 0) {
+                    var bib_file = parent_dir.get_child ("references.bib");
+                    bib_file.replace_contents (
+                        bib_text.data,
+                        null,
+                        false,
+                        GLib.FileCreateFlags.REPLACE_DESTINATION,
+                        null
+                    );
+                }
+
                 var all_assets = pres.assets.list_all ();
                 if (all_assets.size > 0) {
                     var assets_dir = parent_dir.get_child ("assets");

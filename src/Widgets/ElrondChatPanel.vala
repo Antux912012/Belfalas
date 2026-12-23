@@ -6,16 +6,6 @@ using Belfalas.Services;
 
 namespace Belfalas.Widgets {
 
-    internal class ElrondChatTurn : GLib.Object {
-        public string role { get; set; default = "user"; }
-        public string content { get; set; default = ""; }
-
-        public ElrondChatTurn (string role, string content) {
-            this.role = role;
-            this.content = content;
-        }
-    }
-
     internal class ElrondChatSession : GLib.Object {
         public string title { owned get; set; default = "New Chat"; }
         public Gee.ArrayList<ElrondChatTurn> turns { get; private set; }
@@ -477,6 +467,7 @@ namespace Belfalas.Widgets {
         private Gee.ArrayList<ElrondChatSession> sessions = new Gee.ArrayList<ElrondChatSession> ();
         private ElrondChatSession active_session;
         private bool is_busy = false;
+        private uint64 active_request_id = 0;
         private bool auto_scroll_paused = false;
         private uint scroll_idle_id = 0;
 
@@ -552,11 +543,18 @@ namespace Belfalas.Widgets {
             submit_prompt_async.begin (prompt.strip (), null);
         }
 
+        private static string utf8_truncate (string s, int max_chars) {
+            if (max_chars <= 0) return "";
+            if (s.char_count () <= max_chars) return s;
+            int byte_end = s.index_of_nth_char (max_chars);
+            if (byte_end < 0) return s;
+            return s.substring (0, byte_end) + "…";
+        }
+
         public void refresh_model_pill () {
             if (model_pill == null) return;
             if (engine_ctrl.is_ready && engine_ctrl.active_model_name.length > 0) {
-                string model = engine_ctrl.active_model_name;
-                if (model.length > 18) model = model.substring (0, 18) + "…";
+                string model = utf8_truncate (engine_ctrl.active_model_name, 18);
                 string backend = "CPU";
                 if (engine_ctrl.hardware_probe_result != null &&
                     engine_ctrl.hardware_probe_result.selected_device != null &&
@@ -566,8 +564,7 @@ namespace Belfalas.Widgets {
                 model_pill.label = "%s · %s".printf (model, backend);
             } else {
                 var prov = ai.active_provider;
-                string model = ai.get_model_for (prov);
-                if (model.length > 16) model = model.substring (0, 16) + "…";
+                string model = utf8_truncate (ai.get_model_for (prov), 16);
                 model_pill.label = "%s · %s".printf (prov.get_display_name (), model);
             }
         }
@@ -951,6 +948,10 @@ namespace Belfalas.Widgets {
 
         private async void run_hardware_optimize_async () {
             if (is_busy) return;
+            var target_session = active_session;
+            active_request_id++;
+            uint64 req_id = active_request_id;
+
             is_busy = true;
             set_streaming_ui (true);
             content_stack.set_visible_child_name ("chat");
@@ -983,15 +984,20 @@ namespace Belfalas.Widgets {
                 sb.append ("\n**Local AI Server**: No running server on ports 11434, 1234, 8081, or 8000. You can start managed `llama-server` or configure a provider in **Preferences → Elrond AI**.\n");
             }
 
-            ensure_inline_regexes ();
-            card.finish_response (sb.str, cached_code_rx, cached_bold_rx);
-            active_session.turns.add (new ElrondChatTurn ("user", "Hardware Optimize"));
-            active_session.turns.add (new ElrondChatTurn ("assistant", sb.str));
-
-            is_busy = false;
-            set_streaming_ui (false);
-            refresh_model_pill ();
-            scroll_to_bottom (false);
+            if (req_id == active_request_id && active_session == target_session) {
+                ensure_inline_regexes ();
+                card.finish_response (sb.str, cached_code_rx, cached_bold_rx);
+                target_session.turns.add (new ElrondChatTurn ("user", "Hardware Optimize"));
+                target_session.turns.add (new ElrondChatTurn ("assistant", sb.str));
+                while (target_session.turns.size > 16) {
+                    target_session.turns.remove_at (0);
+                }
+                is_busy = false;
+                set_streaming_ui (false);
+                refresh_model_pill ();
+                refresh_context_meter ();
+                scroll_to_bottom (false);
+            }
         }
 
         private async void submit_prompt_async (string display_prompt, string? override_built_prompt) {
@@ -999,15 +1005,22 @@ namespace Belfalas.Widgets {
             string prompt = display_prompt.strip ();
             if (prompt.length == 0) return;
 
+            var target_session = active_session;
+            active_request_id++;
+            uint64 req_id = active_request_id;
+
             input_view.buffer.text = "";
             content_stack.set_visible_child_name ("chat");
 
-            if (active_session.turns.size == 0) {
-                string short_title = prompt.length > 24 ? prompt.substring (0, 24) + "…" : prompt;
-                active_session.title = short_title;
+            if (target_session.turns.size == 0) {
+                string short_title = utf8_truncate (prompt, 24);
+                target_session.title = short_title;
                 session_btn.label = short_title;
                 rebuild_session_list ();
             }
+
+            var history_snapshot = new Gee.ArrayList<ElrondChatTurn> ();
+            history_snapshot.add_all (target_session.turns);
 
             append_user_widget (prompt);
             auto_scroll_paused = false;
@@ -1015,7 +1028,8 @@ namespace Belfalas.Widgets {
 
             is_busy = true;
             set_streaming_ui (true);
-            cancellable = new GLib.Cancellable ();
+            var req_cancellable = new GLib.Cancellable ();
+            cancellable = req_cancellable;
 
             string ctx_summary = "";
             string full_prompt;
@@ -1032,31 +1046,42 @@ namespace Belfalas.Widgets {
             string sys_prompt = "You are Elrond AI, a concise presentation and scientific writing copilot inside Belfalas. Return clean, presentation-ready text, speaker notes, or fenced code blocks without unnecessary filler.";
 
             try {
-                string response = yield ai.chat_completion_async (sys_prompt, full_prompt, cancellable);
-                ensure_inline_regexes ();
-                assistant_card.finish_response (response, cached_code_rx, cached_bold_rx);
+                string response = yield ai.chat_completion_with_history_async (
+                    sys_prompt, full_prompt, history_snapshot, req_cancellable
+                );
+                if (req_id == active_request_id && active_session == target_session) {
+                    ensure_inline_regexes ();
+                    assistant_card.finish_response (response, cached_code_rx, cached_bold_rx);
 
-                active_session.turns.add (new ElrondChatTurn ("user", prompt));
-                active_session.turns.add (new ElrondChatTurn ("assistant", response));
-                while (active_session.turns.size > 16) {
-                    active_session.turns.remove_at (0);
+                    target_session.turns.add (new ElrondChatTurn ("user", prompt));
+                    target_session.turns.add (new ElrondChatTurn ("assistant", response));
+                    while (target_session.turns.size > 16) {
+                        target_session.turns.remove_at (0);
+                    }
                 }
             } catch (GLib.Error e) {
-                ensure_inline_regexes ();
-                if (e is GLib.IOError.CANCELLED) {
-                    assistant_card.finish_response ("*Generation cancelled.*", cached_code_rx, cached_bold_rx);
-                } else {
-                    assistant_card.finish_response (
-                        "**Elrond Error:** %s\n\nCheck your provider or local AI server in **Elrond AI Settings**.".printf (e.message),
-                        cached_code_rx, cached_bold_rx
-                    );
+                if (req_id == active_request_id && active_session == target_session) {
+                    ensure_inline_regexes ();
+                    if (e is GLib.IOError.CANCELLED) {
+                        assistant_card.finish_response ("*Generation cancelled.*", cached_code_rx, cached_bold_rx);
+                    } else {
+                        assistant_card.finish_response (
+                            "**Elrond Error:** %s\n\nCheck your provider or local AI server in **Elrond AI Settings**.".printf (e.message),
+                            cached_code_rx, cached_bold_rx
+                        );
+                    }
                 }
             } finally {
-                is_busy = false;
-                set_streaming_ui (false);
-                refresh_model_pill ();
-                refresh_context_meter ();
-                scroll_to_bottom (false);
+                if (req_id == active_request_id) {
+                    if (cancellable == req_cancellable) {
+                        cancellable = null;
+                    }
+                    is_busy = false;
+                    set_streaming_ui (false);
+                    refresh_model_pill ();
+                    refresh_context_meter ();
+                    scroll_to_bottom (false);
+                }
             }
         }
 
@@ -1154,11 +1179,21 @@ namespace Belfalas.Widgets {
         }
 
         private void switch_to_session (ElrondChatSession sess) {
+            if (is_busy) {
+                if (cancellable != null && !cancellable.is_cancelled ()) {
+                    cancellable.cancel ();
+                }
+                cancellable = null;
+                active_request_id++;
+                is_busy = false;
+                set_streaming_ui (false);
+            }
             active_session = sess;
             session_btn.label = sess.title;
             clear_message_widgets ();
             if (sess.turns.size == 0) {
                 content_stack.set_visible_child_name ("empty");
+                refresh_context_meter ();
                 return;
             }
             content_stack.set_visible_child_name ("chat");
@@ -1171,12 +1206,19 @@ namespace Belfalas.Widgets {
                     card.finish_response (turn.content, cached_code_rx, cached_bold_rx);
                 }
             }
+            refresh_context_meter ();
             scroll_to_bottom (true);
         }
 
         private void start_new_chat () {
-            if (is_busy && cancellable != null) {
-                cancellable.cancel ();
+            if (is_busy) {
+                if (cancellable != null && !cancellable.is_cancelled ()) {
+                    cancellable.cancel ();
+                }
+                cancellable = null;
+                active_request_id++;
+                is_busy = false;
+                set_streaming_ui (false);
             }
             active_session = new ElrondChatSession ("Session %d".printf (sessions.size + 1));
             sessions.insert (0, active_session);

@@ -37,6 +37,7 @@ namespace Belfalas.Services {
      * hardware-tiered optimization and automatic Vulkan -> CPU fallback.
      */
     public class ElrondEngineController : GLib.Object {
+        private const size_t MAX_STDERR_BYTES = 65536;
         private static ElrondEngineController? _instance = null;
 
         private Soup.Session soup_session;
@@ -184,6 +185,7 @@ namespace Belfalas.Services {
                     }
                 }
 
+                stop_managed_process_only ();
                 is_ready = false;
                 return false;
             }
@@ -308,6 +310,10 @@ namespace Belfalas.Services {
                     if (is_stderr) {
                         managed_stderr_buf.append (line);
                         managed_stderr_buf.append_c ('\n');
+                        if (managed_stderr_buf.len > MAX_STDERR_BYTES) {
+                            ssize_t excess = (ssize_t) (managed_stderr_buf.len - MAX_STDERR_BYTES);
+                            managed_stderr_buf.erase (0, excess);
+                        }
                     }
                 }
             } catch (GLib.Error e) {
@@ -434,6 +440,21 @@ namespace Belfalas.Services {
             return false;
         }
 
+        private static string? json_first_element_string (Json.Object obj, string array_member, string item_member) {
+            if (!obj.has_member (array_member) || obj.get_null_member (array_member)) return null;
+            var arr_node = obj.get_member (array_member);
+            if (arr_node == null || arr_node.get_node_type () != Json.NodeType.ARRAY) return null;
+            var arr = arr_node.get_array ();
+            if (arr.get_length () == 0) return null;
+            var first_node = arr.get_element (0);
+            if (first_node == null || first_node.get_node_type () != Json.NodeType.OBJECT) return null;
+            var first = first_node.get_object ();
+            if (!first.has_member (item_member) || first.get_null_member (item_member)) return null;
+            var val_node = first.get_member (item_member);
+            if (val_node == null || val_node.get_node_type () != Json.NodeType.VALUE) return null;
+            return val_node.get_string ();
+        }
+
         private static string extract_model_from_json (Bytes bytes) {
             try {
                 unowned uint8[] data = bytes.get_data ();
@@ -448,25 +469,11 @@ namespace Belfalas.Services {
                 }
                 var obj = root.get_object ();
 
-                if (obj.has_member ("models")) {
-                    var arr = obj.get_array_member ("models");
-                    if (arr.get_length () > 0) {
-                        var first = arr.get_object_element (0);
-                        if (first.has_member ("name")) {
-                            return first.get_string_member ("name");
-                        }
-                    }
-                }
+                string? name = json_first_element_string (obj, "models", "name");
+                if (name != null) return name;
 
-                if (obj.has_member ("data")) {
-                    var arr = obj.get_array_member ("data");
-                    if (arr.get_length () > 0) {
-                        var first = arr.get_object_element (0);
-                        if (first.has_member ("id")) {
-                            return first.get_string_member ("id");
-                        }
-                    }
-                }
+                string? id = json_first_element_string (obj, "data", "id");
+                if (id != null) return id;
             } catch (Error e) {}
             return "";
         }

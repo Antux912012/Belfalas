@@ -100,7 +100,7 @@ namespace Belfalas.Widgets {
             add_command (new PaletteCommand ("win.open", "Open or Import…", "Open .belfalas or import .spice, .pptx, .odp, .tex, .md", "File", "document-open-symbolic", "Ctrl+O"));
             add_command (new PaletteCommand ("win.save", "Save Presentation", "Save changes to the active presentation", "File", "document-save-symbolic", "Ctrl+S"));
             add_command (new PaletteCommand ("win.save-as", "Save As…", "Save presentation to a new file", "File", "document-save-as-symbolic", "Ctrl+Shift+S"));
-            add_command (new PaletteCommand ("win.export-pdf", "Export PDF", "Export presentation slides as PDF document", "File", "document-send-symbolic"));
+            add_command (new PaletteCommand ("win.export", "Export PDF", "Export presentation slides as PDF document", "File", "document-send-symbolic"));
             add_command (new PaletteCommand ("win.export-handout", "Export PDF Handout", "Export multi-slide handout PDF for printing", "File", "x-office-document-symbolic"));
             add_command (new PaletteCommand ("win.export-png", "Export PNG Images", "Render slides to raster PNG images", "File", "image-x-generic-symbolic"));
             add_command (new PaletteCommand ("win.export-svg", "Export SVG Vector", "Export current slide as scalable vector SVG", "File", "applications-graphics-symbolic"));
@@ -110,11 +110,11 @@ namespace Belfalas.Widgets {
             add_command (new PaletteCommand ("win.print", "Print…", "Print slides or handouts", "File", "printer-symbolic", "Ctrl+P"));
 
             // Slide
-            add_command (new PaletteCommand ("win.new-slide", "New Slide", "Append a new slide to the presentation", "Slide", "list-add-symbolic", "Ctrl+Shift+N"));
-            add_command (new PaletteCommand ("win.duplicate-slide", "Duplicate Slide", "Duplicate the active slide", "Slide", "edit-copy-symbolic", "Ctrl+D"));
-            add_command (new PaletteCommand ("win.delete-slide", "Delete Slide", "Remove the active slide", "Slide", "user-trash-symbolic"));
+            add_command (new PaletteCommand ("win.slide-new", "New Slide", "Append a new slide to the presentation", "Slide", "list-add-symbolic", "Ctrl+Shift+N"));
+            add_command (new PaletteCommand ("win.slide-duplicate", "Duplicate Slide", "Duplicate the active slide", "Slide", "edit-copy-symbolic", "Ctrl+D"));
+            add_command (new PaletteCommand ("win.slide-delete", "Delete Slide", "Remove the active slide", "Slide", "user-trash-symbolic"));
             add_command (new PaletteCommand ("win.toggle-grid", "Toggle Alignment Grid", "Show or hide canvas dot grid guides", "Slide", "view-grid-symbolic"));
-            add_command (new PaletteCommand ("win.snap-to-grid", "Toggle Snap to Grid", "Snap items to grid coordinates while moving", "Slide", "snap-to-grid-symbolic"));
+            add_command (new PaletteCommand ("win.toggle-snap", "Toggle Snap to Grid", "Snap items to grid coordinates while moving", "Slide", "snap-to-grid-symbolic"));
             add_command (new PaletteCommand ("win.slide-sorter", "Slide Sorter View", "View and reorder all slides in a grid", "Slide", "view-grid-symbolic"));
             add_command (new PaletteCommand ("win.master-view", "Slide Master View", "Edit shared slide masters and layouts", "Slide", "view-paged-symbolic"));
             add_command (new PaletteCommand ("win.insert-equation", "Insert Equation", "Insert a mathematical equation onto the slide", "Slide", "accessories-calculator-symbolic"));
@@ -132,7 +132,7 @@ namespace Belfalas.Widgets {
             add_command (new PaletteCommand ("win.citation-picker", "Citation & Bibliography Picker", "Insert citations and manage .bib entries", "Studio", "accessories-dictionary-symbolic"));
 
             // Appearance & Elrond
-            add_command (new PaletteCommand ("win.toggle-elrond", "Toggle Elrond AI Panel", "Show or hide the docked Elrond AI assistant panel", "Appearance & Elrond", "applications-science-symbolic", "Ctrl+I"));
+            add_command (new PaletteCommand ("win.elrond-ai", "Toggle Elrond AI Panel", "Show or hide the docked Elrond AI assistant panel", "Appearance & Elrond", "applications-science-symbolic", "Ctrl+I"));
             add_command (new PaletteCommand ("win.command-palette", "Command Palette", "Open omni-search command palette", "Appearance & Elrond", "system-search-symbolic", "Ctrl+K"));
             add_command (new PaletteCommand ("app.preferences", "Preferences", "Configure theme, accent color, GSK backend, grid, and AI", "Appearance & Elrond", "preferences-system-symbolic", "Ctrl+,"));
             add_command (new PaletteCommand ("app.shortcuts", "Keyboard Shortcuts", "View all Belfalas keyboard shortcuts", "Appearance & Elrond", "preferences-desktop-keyboard-shortcuts-symbolic", "Ctrl+?"));

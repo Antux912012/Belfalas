@@ -46,12 +46,66 @@ namespace Belfalas.Engines.Beamer {
             return find_tool ("pdflatex");
         }
 
+        public static string? find_engine (string engine_name) {
+            switch (engine_name.strip ().down ()) {
+                case "xelatex": return find_tool ("xelatex");
+                case "lualatex": return find_tool ("lualatex");
+                default: return find_tool ("pdflatex");
+            }
+        }
+
         public static string? find_biber () {
             return find_tool ("biber");
         }
 
         public static string? find_bibtex () {
             return find_tool ("bibtex");
+        }
+
+        /**
+         * Updates a LaTeX Beamer `\use<cmd>{...}` declaration in-place, or appends it
+         * right after `\documentclass[...]{beamer}` if missing.
+         */
+        public static string patch_use_command (string tex, string cmd_name, string value) {
+            string trimmed = value.strip ();
+            if (trimmed.length == 0) {
+                return tex;
+            }
+            string needle = "\\" + cmd_name + "{";
+            int idx = tex.index_of (needle);
+            if (idx >= 0) {
+                int end = tex.index_of_char ('}', idx + needle.length);
+                if (end > idx) {
+                    return tex.substring (0, idx) + needle + trimmed + "}" + tex.substring (end + 1);
+                }
+            }
+            int dc_idx = tex.index_of ("\\documentclass");
+            if (dc_idx >= 0) {
+                int nl = tex.index_of_char ('\n', dc_idx);
+                if (nl >= 0) {
+                    return tex.substring (0, nl + 1) + needle + trimmed + "}\n" + tex.substring (nl + 1);
+                }
+            }
+            return needle + trimmed + "}\n" + tex;
+        }
+
+        /**
+         * Removes auxiliary LaTeX build artifacts in a working directory for Clean & Rebuild.
+         */
+        public static void clean_aux_files (string dir_path) {
+            string[] exts = { ".aux", ".log", ".nav", ".out", ".snm", ".toc", ".vrb", ".bbl", ".bcf", ".blg", ".run.xml", ".fls", ".fdb_latexmk" };
+            try {
+                var dir = Dir.open (dir_path);
+                string? name;
+                while ((name = dir.read_name ()) != null) {
+                    foreach (string ext in exts) {
+                        if (name.has_suffix (ext)) {
+                            FileUtils.unlink (Path.build_filename (dir_path, name));
+                            break;
+                        }
+                    }
+                }
+            } catch (FileError e) {}
         }
 
         public static string build_bib_file (Presentation pres) {
@@ -149,6 +203,18 @@ namespace Belfalas.Engines.Beamer {
         }
 
         private void prepare_inputs (string dir, Presentation pres) throws GLib.Error {
+            string[] stale_files = {
+                "main.aux", "main.bcf", "main.bbl", "main.blg",
+                "main.log", "main.pdf", "main.nav", "main.snm",
+                "main.toc", "main.out", "references.bib"
+            };
+            foreach (string fname in stale_files) {
+                string fpath = Path.build_filename (dir, fname);
+                if (FileUtils.test (fpath, FileTest.EXISTS)) {
+                    FileUtils.unlink (fpath);
+                }
+            }
+
             string texmf_cnf = """openin_any = p
 openout_any = p
 shell_escape = f
@@ -173,6 +239,18 @@ max_print_line = 1000
             }
 
             string assets_dir = Path.build_filename (dir, "assets");
+            if (FileUtils.test (assets_dir, FileTest.IS_DIR)) {
+                try {
+                    var asset_dir_iter = GLib.Dir.open (assets_dir);
+                    string? old_name;
+                    while ((old_name = asset_dir_iter.read_name ()) != null) {
+                        string old_path = Path.build_filename (assets_dir, old_name);
+                        if (FileUtils.test (old_path, FileTest.IS_REGULAR)) {
+                            FileUtils.unlink (old_path);
+                        }
+                    }
+                } catch (GLib.Error e) {}
+            }
             DirUtils.create_with_parents (assets_dir, 0700);
             foreach (var entry in pres.assets.list_all ()) {
                 if (!AssetStore.is_valid_filename (entry.filename)) continue;
@@ -295,6 +373,24 @@ max_print_line = 1000
             return res;
         }
 
+        private async bool run_subprocess_async (
+            GLib.SubprocessLauncher launcher,
+            string[] argv,
+            GLib.Cancellable? cancellable,
+            out string stdout_text
+        ) throws GLib.Error {
+            var proc = launcher.spawnv (argv);
+            string buf = "";
+            try {
+                yield proc.communicate_utf8_async (null, cancellable, out buf, null);
+            } catch (GLib.Error e) {
+                proc.force_exit ();
+                throw e;
+            }
+            stdout_text = buf ?? "";
+            return proc.get_successful ();
+        }
+
         public async CompileResult compile_async (
             Presentation pres,
             GLib.Cancellable? cancellable = null
@@ -310,30 +406,23 @@ max_print_line = 1000
                 string[] argv = build_argv (pdflatex);
                 var launcher = build_launcher (dir);
 
-                var proc = launcher.spawnv (argv);
                 string stdout_buf;
-                yield proc.communicate_utf8_async (null, cancellable, out stdout_buf, null);
-                bool ok = proc.get_successful ();
+                bool ok = yield run_subprocess_async (launcher, argv, cancellable, out stdout_buf);
 
                 string tex_src = (pres.beamer_deck != null) ? pres.beamer_deck.tex_source : "";
                 string? bib_tool = ok ? detect_bib_tool (dir, tex_src) : null;
                 if (bib_tool != null) {
-                    var bib_proc = launcher.spawnv (build_tool_argv (bib_tool, "main"));
                     string bib_out;
-                    yield bib_proc.communicate_utf8_async (null, cancellable, out bib_out, null);
+                    yield run_subprocess_async (launcher, build_tool_argv (bib_tool, "main"), cancellable, out bib_out);
 
-                    var proc2 = launcher.spawnv (argv);
                     string stdout_buf2;
-                    yield proc2.communicate_utf8_async (null, cancellable, out stdout_buf2, null);
-                    ok = proc2.get_successful ();
-                    stdout_buf = stdout_buf2 ?? stdout_buf;
+                    ok = yield run_subprocess_async (launcher, argv, cancellable, out stdout_buf2);
+                    if (stdout_buf2.length > 0) stdout_buf = stdout_buf2;
 
                     if (ok) {
-                        var proc3 = launcher.spawnv (argv);
                         string stdout_buf3;
-                        yield proc3.communicate_utf8_async (null, cancellable, out stdout_buf3, null);
-                        ok = proc3.get_successful ();
-                        stdout_buf = stdout_buf3 ?? stdout_buf;
+                        ok = yield run_subprocess_async (launcher, argv, cancellable, out stdout_buf3);
+                        if (stdout_buf3.length > 0) stdout_buf = stdout_buf3;
                     }
                 } else {
                     string log_check = stdout_buf ?? "";
@@ -345,11 +434,9 @@ max_print_line = 1000
                     }
 
                     if (ok && needs_second_pass (log_check)) {
-                        var proc2 = launcher.spawnv (argv);
                         string stdout_buf2;
-                        yield proc2.communicate_utf8_async (null, cancellable, out stdout_buf2, null);
-                        ok = proc2.get_successful ();
-                        stdout_buf = stdout_buf2 ?? stdout_buf;
+                        ok = yield run_subprocess_async (launcher, argv, cancellable, out stdout_buf2);
+                        if (stdout_buf2.length > 0) stdout_buf = stdout_buf2;
                     }
                 }
 

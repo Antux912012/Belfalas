@@ -55,6 +55,10 @@ namespace Belfalas.Services {
             connect_signals ();
         }
 
+        ~StudioCoordinator () {
+            cancel_prerender ();
+        }
+
         public void add_ink_stroke (int slide_index, InkStroke stroke) {
             var list = slide_ink_strokes.get (slide_index);
             if (list == null) {

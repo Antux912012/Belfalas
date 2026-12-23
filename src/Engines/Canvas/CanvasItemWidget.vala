@@ -154,17 +154,56 @@ namespace Belfalas.Engines.Canvas {
             };
 
             string kind = item.shape_kind.strip ().down ();
-            if (kind == "triangle" || kind == "diamond") {
+            if (kind == "line") {
+                var pb = new Gsk.PathBuilder ();
+                pb.move_to (fx, fy + fh * 0.5f);
+                pb.line_to (fx + fw, fy + fh * 0.5f);
+                var path = pb.to_path ();
+                Gdk.RGBA sc;
+                string col = item.stroke_color.strip () != "" ? item.stroke_color : item.background_color;
+                if (!Utils.parse_rgba (col, out sc)) {
+                    Utils.parse_rgba ("#3584E4", out sc);
+                }
+                float sw = (float) Math.fmax (2.0, (item.stroke_width > 0.0 ? item.stroke_width : 2.0) * scale);
+                snapshot.append_stroke (path, new Gsk.Stroke (sw), sc);
+                return;
+            }
+            if (kind == "triangle" || kind == "diamond" || kind == "arrow" || kind == "star") {
                 var pb = new Gsk.PathBuilder ();
                 if (kind == "triangle") {
                     pb.move_to (fx + fw * 0.5f, fy);
                     pb.line_to (fx + fw, fy + fh);
                     pb.line_to (fx, fy + fh);
-                } else {
+                } else if (kind == "diamond") {
                     pb.move_to (fx + fw * 0.5f, fy);
                     pb.line_to (fx + fw, fy + fh * 0.5f);
                     pb.line_to (fx + fw * 0.5f, fy + fh);
                     pb.line_to (fx, fy + fh * 0.5f);
+                } else if (kind == "arrow") {
+                    float neck_y1 = fy + fh * 0.28f;
+                    float neck_y2 = fy + fh * 0.72f;
+                    float head_x = fx + fw * 0.62f;
+                    pb.move_to (fx, neck_y1);
+                    pb.line_to (head_x, neck_y1);
+                    pb.line_to (head_x, fy);
+                    pb.line_to (fx + fw, fy + fh * 0.5f);
+                    pb.line_to (head_x, fy + fh);
+                    pb.line_to (head_x, neck_y2);
+                    pb.line_to (fx, neck_y2);
+                } else {
+                    // 5-pointed star
+                    float cx = fx + fw * 0.5f;
+                    float cy = fy + fh * 0.5f;
+                    float rx = fw * 0.5f;
+                    float ry = fh * 0.5f;
+                    for (int i = 0; i < 10; i++) {
+                        double ang = -Math.PI / 2.0 + i * Math.PI / 5.0;
+                        float factor = (i % 2 == 0) ? 1.0f : 0.40f;
+                        float px_pt = cx + (float) Math.cos (ang) * rx * factor;
+                        float py_pt = cy + (float) Math.sin (ang) * ry * factor;
+                        if (i == 0) pb.move_to (px_pt, py_pt);
+                        else pb.line_to (px_pt, py_pt);
+                    }
                 }
                 pb.close ();
                 var path = pb.to_path ();

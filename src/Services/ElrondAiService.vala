@@ -151,6 +151,16 @@ namespace Belfalas.Services {
         }
     }
 
+    public class ElrondChatTurn : GLib.Object {
+        public string role { get; set; default = "user"; }
+        public string content { get; set; default = ""; }
+
+        public ElrondChatTurn (string role, string content) {
+            this.role = role;
+            this.content = content;
+        }
+    }
+
     public class ElrondProviderConfig : GLib.Object {
         public string endpoint { get; set; default = ""; }
         public string model { get; set; default = ""; }
@@ -351,9 +361,15 @@ namespace Belfalas.Services {
             try {
                 string parent_dir = GLib.Path.get_dirname (config_file_path);
                 GLib.DirUtils.create_with_parents (parent_dir, 0700);
-                GLib.FileUtils.set_contents (config_file_path, kf.to_data ());
-
+                string data_str = kf.to_data ();
                 var gfile = GLib.File.new_for_path (config_file_path);
+                gfile.replace_contents (
+                    data_str.data,
+                    null,
+                    false,
+                    GLib.FileCreateFlags.PRIVATE | GLib.FileCreateFlags.REPLACE_DESTINATION,
+                    null
+                );
                 gfile.set_attribute_uint32 (
                     GLib.FileAttribute.UNIX_MODE,
                     0600,
@@ -366,13 +382,22 @@ namespace Belfalas.Services {
         }
 
         public static bool is_local_url (string url) {
-            string lower = url.strip ().down ();
-            return lower.has_prefix ("http://localhost")
-                || lower.has_prefix ("https://localhost")
-                || lower.has_prefix ("http://127.0.0.1")
-                || lower.has_prefix ("https://127.0.0.1")
-                || lower.has_prefix ("http://[::1]")
-                || lower.has_prefix ("https://[::1]");
+            string trimmed = url.strip ();
+            if (trimmed.length == 0) return false;
+            try {
+                var uri = GLib.Uri.parse (trimmed, GLib.UriFlags.NONE);
+                string? scheme = uri.get_scheme ();
+                string? host = uri.get_host ();
+                string? userinfo = uri.get_userinfo ();
+                if (scheme == null || host == null) return false;
+                if (userinfo != null && userinfo.length > 0) return false;
+                string s = scheme.down ();
+                if (s != "http" && s != "https") return false;
+                string h = host.down ();
+                return h == "localhost" || h == "127.0.0.1" || h == "::1" || h == "[::1]";
+            } catch (GLib.UriError e) {
+                return false;
+            }
         }
 
         public static string normalize_endpoint (string base_url, string path) {
@@ -429,11 +454,20 @@ namespace Belfalas.Services {
             string user_prompt,
             GLib.Cancellable? cancellable = null
         ) throws GLib.Error {
+            return yield chat_completion_with_history_async (system_prompt, user_prompt, null, cancellable);
+        }
+
+        public async string chat_completion_with_history_async (
+            string system_prompt,
+            string user_prompt,
+            Gee.ArrayList<ElrondChatTurn>? history = null,
+            GLib.Cancellable? cancellable = null
+        ) throws GLib.Error {
             var primary = active_provider;
             bool hit_quota = false;
             try {
                 return yield execute_provider_completion_async (
-                    primary, system_prompt, user_prompt, cancellable, out hit_quota
+                    primary, system_prompt, user_prompt, history, cancellable, out hit_quota
                 );
             } catch (GLib.Error primary_err) {
                 if (!hit_quota || !_auto_quota_failover) {
@@ -451,7 +485,7 @@ namespace Belfalas.Services {
                     bool fallback_quota = false;
                     try {
                         string res = yield execute_provider_completion_async (
-                            fallback, system_prompt, user_prompt, cancellable, out fallback_quota
+                            fallback, system_prompt, user_prompt, history, cancellable, out fallback_quota
                         );
                         failover_triggered (primary, fallback, primary_err.message);
                         return res;
@@ -470,6 +504,7 @@ namespace Belfalas.Services {
             ElrondProvider provider,
             string system_prompt,
             string user_prompt,
+            Gee.ArrayList<ElrondChatTurn>? history,
             GLib.Cancellable? cancellable,
             out bool hit_quota
         ) throws GLib.Error {
@@ -498,13 +533,13 @@ namespace Belfalas.Services {
             string json_payload;
             if (provider == ElrondProvider.CLAUDE) {
                 target_url = normalize_endpoint (endpoint, "/messages");
-                json_payload = build_anthropic_payload (model, _temperature, system_prompt, user_prompt);
+                json_payload = build_anthropic_payload (model, _temperature, system_prompt, user_prompt, history);
             } else if (provider == ElrondProvider.GEMINI) {
                 target_url = build_gemini_url (endpoint, model);
-                json_payload = build_gemini_payload (_temperature, system_prompt, user_prompt);
+                json_payload = build_gemini_payload (_temperature, system_prompt, user_prompt, history);
             } else {
                 target_url = normalize_endpoint (endpoint, "/chat/completions");
-                json_payload = build_openai_payload (model, _temperature, system_prompt, user_prompt);
+                json_payload = build_openai_payload (model, _temperature, system_prompt, user_prompt, history);
             }
 
             var msg = new Soup.Message ("POST", target_url);
@@ -542,11 +577,29 @@ namespace Belfalas.Services {
             return parse_openai_response (response_str);
         }
 
+        private static void append_chat_message_nodes (
+            Json.Builder builder,
+            Gee.ArrayList<ElrondChatTurn>? history
+        ) {
+            if (history == null) return;
+            foreach (var turn in history) {
+                if (turn.content.strip ().length == 0) continue;
+                string role = (turn.role == "assistant") ? "assistant" : "user";
+                builder.begin_object ();
+                builder.set_member_name ("role");
+                builder.add_string_value (role);
+                builder.set_member_name ("content");
+                builder.add_string_value (turn.content);
+                builder.end_object ();
+            }
+        }
+
         public static string build_openai_payload (
             string model,
             double temperature,
             string system_prompt,
-            string user_prompt
+            string user_prompt,
+            Gee.ArrayList<ElrondChatTurn>? history = null
         ) {
             var builder = new Json.Builder ();
             builder.begin_object ();
@@ -565,6 +618,8 @@ namespace Belfalas.Services {
                 builder.add_string_value (system_prompt);
                 builder.end_object ();
             }
+
+            append_chat_message_nodes (builder, history);
 
             builder.begin_object ();
             builder.set_member_name ("role");
@@ -585,7 +640,8 @@ namespace Belfalas.Services {
             string model,
             double temperature,
             string system_prompt,
-            string user_prompt
+            string user_prompt,
+            Gee.ArrayList<ElrondChatTurn>? history = null
         ) {
             var builder = new Json.Builder ();
             builder.begin_object ();
@@ -603,6 +659,7 @@ namespace Belfalas.Services {
 
             builder.set_member_name ("messages");
             builder.begin_array ();
+            append_chat_message_nodes (builder, history);
             builder.begin_object ();
             builder.set_member_name ("role");
             builder.add_string_value ("user");
@@ -620,7 +677,8 @@ namespace Belfalas.Services {
         public static string build_gemini_payload (
             double temperature,
             string system_prompt,
-            string user_prompt
+            string user_prompt,
+            Gee.ArrayList<ElrondChatTurn>? history = null
         ) {
             var builder = new Json.Builder ();
             builder.begin_object ();
@@ -640,6 +698,23 @@ namespace Belfalas.Services {
 
             builder.set_member_name ("contents");
             builder.begin_array ();
+            if (history != null) {
+                foreach (var turn in history) {
+                    if (turn.content.strip ().length == 0) continue;
+                    string role = (turn.role == "assistant") ? "model" : "user";
+                    builder.begin_object ();
+                    builder.set_member_name ("role");
+                    builder.add_string_value (role);
+                    builder.set_member_name ("parts");
+                    builder.begin_array ();
+                    builder.begin_object ();
+                    builder.set_member_name ("text");
+                    builder.add_string_value (turn.content);
+                    builder.end_object ();
+                    builder.end_array ();
+                    builder.end_object ();
+                }
+            }
             builder.begin_object ();
             builder.set_member_name ("role");
             builder.add_string_value ("user");

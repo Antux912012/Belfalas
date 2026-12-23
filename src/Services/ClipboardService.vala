@@ -24,6 +24,12 @@ namespace Belfalas.Services {
             builder.add_string_value (item.id);
             builder.set_member_name ("build_step");
             builder.add_int_value (item.build_step);
+            builder.set_member_name ("build_animation");
+            builder.add_int_value ((int) item.build_animation);
+            builder.set_member_name ("build_duration_ms");
+            builder.add_int_value (item.build_duration_ms);
+            builder.set_member_name ("rotation_deg");
+            builder.add_double_value (item.rotation_deg);
             builder.set_member_name ("type");
             builder.add_string_value (item.item_type.to_string_id ());
             builder.set_member_name ("x");
@@ -34,6 +40,12 @@ namespace Belfalas.Services {
             builder.add_double_value (item.width);
             builder.set_member_name ("height");
             builder.add_double_value (item.height);
+            builder.set_member_name ("stroke_color");
+            builder.add_string_value (item.stroke_color);
+            builder.set_member_name ("stroke_width");
+            builder.add_double_value (item.stroke_width);
+            builder.set_member_name ("shape_kind");
+            builder.add_string_value (item.shape_kind);
 
             if (item.item_type == CanvasItemType.TEXT) {
                 builder.set_member_name ("text");
@@ -55,13 +67,39 @@ namespace Belfalas.Services {
                 builder.add_string_value (item.background_color);
                 builder.set_member_name ("border_radius");
                 builder.add_int_value (item.border_radius);
-            } else if (item.item_type == CanvasItemType.IMAGE) {
+            } else if (item.item_type == CanvasItemType.IMAGE || item.item_type == CanvasItemType.AUDIO || item.item_type == CanvasItemType.VIDEO) {
                 builder.set_member_name ("asset_id");
                 builder.add_string_value (item.asset_id);
                 builder.set_member_name ("fit_mode");
                 builder.add_string_value (item.fit_mode.to_string_id ());
                 builder.set_member_name ("border_radius");
                 builder.add_int_value (item.border_radius);
+            } else if (item.item_type == CanvasItemType.EQUATION) {
+                builder.set_member_name ("latex_source");
+                builder.add_string_value (item.latex_source);
+                builder.set_member_name ("color");
+                builder.add_string_value (item.color);
+                builder.set_member_name ("font_size");
+                builder.add_int_value (item.font_size);
+            } else if (item.item_type == CanvasItemType.TABLE) {
+                builder.set_member_name ("table_json");
+                builder.add_string_value (item.table_json);
+            } else if (item.item_type == CanvasItemType.CHART) {
+                builder.set_member_name ("chart_json");
+                builder.add_string_value (item.chart_json);
+            } else if (item.item_type == CanvasItemType.GROUP) {
+                builder.set_member_name ("children");
+                builder.begin_array ();
+                foreach (var child in item.children) {
+                    var cp = new Json.Parser ();
+                    try {
+                        cp.load_from_data (serialize_item (child), -1);
+                        if (cp.get_root () != null) {
+                            builder.add_value (cp.get_root ());
+                        }
+                    } catch (GLib.Error e) {}
+                }
+                builder.end_array ();
             }
 
             builder.end_object ();
@@ -85,10 +123,16 @@ namespace Belfalas.Services {
                 );
                 var item = new CanvasItemModel (type);
                 if (iobj.has_member ("build_step")) item.build_step = ((int) iobj.get_int_member ("build_step")).clamp (0, 20);
+                if (iobj.has_member ("build_animation")) item.build_animation = (BuildAnimation) ((int) iobj.get_int_member ("build_animation")).clamp (0, 5);
+                if (iobj.has_member ("build_duration_ms")) item.build_duration_ms = ((int) iobj.get_int_member ("build_duration_ms")).clamp (50, 5000);
+                if (iobj.has_member ("rotation_deg")) item.rotation_deg = iobj.get_double_member ("rotation_deg");
                 if (iobj.has_member ("x")) item.x = iobj.get_double_member ("x");
                 if (iobj.has_member ("y")) item.y = iobj.get_double_member ("y");
-                if (iobj.has_member ("width")) item.width = Math.fmax (40.0, iobj.get_double_member ("width"));
-                if (iobj.has_member ("height")) item.height = Math.fmax (40.0, iobj.get_double_member ("height"));
+                if (iobj.has_member ("width")) item.width = Math.fmax (4.0, iobj.get_double_member ("width"));
+                if (iobj.has_member ("height")) item.height = Math.fmax (4.0, iobj.get_double_member ("height"));
+                if (iobj.has_member ("stroke_color")) item.stroke_color = iobj.get_string_member ("stroke_color");
+                if (iobj.has_member ("stroke_width")) item.stroke_width = Math.fmax (0.0, iobj.get_double_member ("stroke_width"));
+                if (iobj.has_member ("shape_kind")) item.shape_kind = iobj.get_string_member ("shape_kind");
 
                 if (iobj.has_member ("text")) item.text = iobj.get_string_member ("text");
                 if (iobj.has_member ("font_family")) item.font_family = iobj.get_string_member ("font_family");
@@ -103,6 +147,18 @@ namespace Belfalas.Services {
 
                 if (iobj.has_member ("asset_id")) item.asset_id = iobj.get_string_member ("asset_id");
                 if (iobj.has_member ("fit_mode")) item.fit_mode = ImageFitMode.from_string_id (iobj.get_string_member ("fit_mode"));
+                if (iobj.has_member ("latex_source")) item.latex_source = iobj.get_string_member ("latex_source");
+                if (iobj.has_member ("table_json")) item.table_json = iobj.get_string_member ("table_json");
+                if (iobj.has_member ("chart_json")) item.chart_json = iobj.get_string_member ("chart_json");
+                if (iobj.has_member ("children") && iobj.get_member ("children").get_node_type () == Json.NodeType.ARRAY) {
+                    var arr = iobj.get_array_member ("children");
+                    for (uint i = 0; i < arr.get_length (); i++) {
+                        var gen = new Json.Generator ();
+                        gen.set_root (arr.get_element (i));
+                        var child = deserialize_item (gen.to_data (null), -1);
+                        if (child != null) item.children.add (child);
+                    }
+                }
 
                 return item;
             } catch (GLib.Error e) {

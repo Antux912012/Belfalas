@@ -156,9 +156,10 @@ namespace Belfalas.Engines.Web {
             web_view.hexpand = true;
             web_view.vexpand = true;
 
-            // Block external navigation
+            // Block external navigation and new-window actions
             decide_policy_id = web_view.decide_policy.connect ((decision, decision_type) => {
-                if (decision_type == WebKit.PolicyDecisionType.NAVIGATION_ACTION) {
+                if (decision_type == WebKit.PolicyDecisionType.NAVIGATION_ACTION ||
+                    decision_type == WebKit.PolicyDecisionType.NEW_WINDOW_ACTION) {
                     var nav_decision = (WebKit.NavigationPolicyDecision) decision;
                     var action = nav_decision.get_navigation_action ();
                     string? uri = action.get_request ().get_uri ();
@@ -336,7 +337,14 @@ section.slide img { max-width: 100%%; max-height: 65vh; object-fit: contain; }
         }
 
         private static string js_quote (string s) {
-            return "\"" + s.replace ("\\", "\\\\").replace ("\"", "\\\"").replace ("\n", "\\n") + "\"";
+            string escaped = s.replace ("\\", "\\\\")
+                .replace ("\"", "\\\"")
+                .replace ("\n", "\\n")
+                .replace ("\r", "\\r")
+                .replace ("\u2028", "\\u2028")
+                .replace ("\u2029", "\\u2029")
+                .replace ("</", "<\\/");
+            return "\"" + escaped + "\"";
         }
 
         public override void dispose () {

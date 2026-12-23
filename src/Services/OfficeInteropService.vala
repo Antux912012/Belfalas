@@ -23,12 +23,18 @@ namespace Belfalas.Services {
         }
 
         private static ZipEntries read_zip_safe (GLib.File file) throws GLib.Error {
-            string? path = file.get_path ();
+            var info = file.query_info (GLib.FileAttribute.STANDARD_SIZE, GLib.FileQueryInfoFlags.NONE, null);
+            if (info.has_attribute (GLib.FileAttribute.STANDARD_SIZE)) {
+                int64 file_size = info.get_size ();
+                if (file_size < 0 || (uint64) file_size > MAX_TOTAL_BYTES) {
+                    throw new OfficeInteropError.INVALID_ARCHIVE ("Archive file exceeds safety size cap");
+                }
+            }
+
             uint8[] raw;
-            if (path == null) {
-                file.load_contents (null, out raw, null);
-            } else {
-                file.load_contents (null, out raw, null);
+            file.load_contents (null, out raw, null);
+            if ((size_t) raw.length > MAX_TOTAL_BYTES) {
+                throw new OfficeInteropError.INVALID_ARCHIVE ("Archive file exceeds safety size cap");
             }
 
             var reader = new Archive.Read ();
@@ -42,8 +48,9 @@ namespace Belfalas.Services {
             size_t total = 0;
             int count = 0;
             unowned Archive.Entry entry;
+            Archive.Result res;
 
-            while (reader.next_header (out entry) == Archive.Result.OK) {
+            while ((res = reader.next_header (out entry)) == Archive.Result.OK) {
                 if (++count > 2000) {
                     throw new OfficeInteropError.INVALID_ARCHIVE ("Too many archive entries");
                 }
@@ -64,7 +71,13 @@ namespace Belfalas.Services {
                     buf.append (chunk[0:n]);
                     total += (size_t) n;
                 }
-                result.map[name] = new GLib.Bytes (buf.data);
+                if (n < 0) {
+                    throw new OfficeInteropError.INVALID_ARCHIVE ("Corrupt archive entry '%s': %s", name, reader.error_string ());
+                }
+                result.map[name] = GLib.ByteArray.free_to_bytes ((owned) buf);
+            }
+            if (res != Archive.Result.EOF) {
+                throw new OfficeInteropError.INVALID_ARCHIVE ("Corrupt or truncated archive: %s", reader.error_string ());
             }
             return result;
         }
@@ -116,7 +129,12 @@ namespace Belfalas.Services {
                 try { tmp.delete (null); } catch (GLib.Error e) {}
                 throw new OfficeInteropError.INVALID_ARCHIVE ("Cannot finalize archive: %s", writer.error_string ());
             }
-            tmp.move (target, GLib.FileCopyFlags.OVERWRITE, null, null);
+            try {
+                tmp.move (target, GLib.FileCopyFlags.OVERWRITE, null, null);
+            } catch (GLib.Error e) {
+                try { tmp.delete (null); } catch (GLib.Error ignore) {}
+                throw e;
+            }
         }
 
         private static AspectRatio aspect_ratio_from_dims (double w, double h) {
@@ -1647,6 +1665,8 @@ namespace Belfalas.Services {
             public StringBuilder sb = new StringBuilder ();
             public bool in_txbody = false;
             public bool in_t = false;
+            public bool in_sp = false;
+            public bool is_sldnum = false;
         }
 
         private static void pptx_notes_start_el (
@@ -1656,21 +1676,37 @@ namespace Belfalas.Services {
             [CCode (array_length = false, array_null_terminated = true)] string[] attr_values
         ) throws GLib.MarkupError {
             unowned PptxNotesState st = (PptxNotesState) ctx.get_user_data ();
-            if (ename == "p:txBody") st.in_txbody = true;
-            else if (ename == "a:t" && st.in_txbody) st.in_t = true;
-            else if (ename == "a:br" && st.in_txbody) st.sb.append_c ('\n');
+            if (ename == "p:sp") {
+                st.in_sp = true;
+                st.is_sldnum = false;
+            } else if (ename == "p:ph" && st.in_sp) {
+                for (int i = 0; attr_names[i] != null; i++) {
+                    if (attr_names[i] == "type" && attr_values[i] == "sldNum") {
+                        st.is_sldnum = true;
+                    }
+                }
+            } else if (ename == "p:txBody") {
+                st.in_txbody = true;
+            } else if (ename == "a:t" && st.in_txbody && !st.is_sldnum) {
+                st.in_t = true;
+            } else if (ename == "a:br" && st.in_txbody && !st.is_sldnum) {
+                st.sb.append_c ('\n');
+            }
         }
 
         private static void pptx_notes_text_el (GLib.MarkupParseContext ctx, string text, size_t len) throws GLib.MarkupError {
             unowned PptxNotesState st = (PptxNotesState) ctx.get_user_data ();
-            if (st.in_t) st.sb.append (text);
+            if (st.in_t && !st.is_sldnum) st.sb.append (text);
         }
 
         private static void pptx_notes_end_el (GLib.MarkupParseContext ctx, string ename) throws GLib.MarkupError {
             unowned PptxNotesState st = (PptxNotesState) ctx.get_user_data ();
             if (ename == "a:t") st.in_t = false;
             else if (ename == "p:txBody") st.in_txbody = false;
-            else if (ename == "a:p" && st.in_txbody && st.sb.len > 0) st.sb.append_c ('\n');
+            else if (ename == "p:sp") {
+                st.in_sp = false;
+                st.is_sldnum = false;
+            } else if (ename == "a:p" && st.in_txbody && !st.is_sldnum && st.sb.len > 0) st.sb.append_c ('\n');
         }
 
         private static string parse_pptx_notes_xml (string xml) {
@@ -1778,13 +1814,16 @@ namespace Belfalas.Services {
                     foreach (var item in pres.slides[i].items) {
                         int64 ex = (int64) ((item.x - min_x) * emu_scale);
                         int64 ey = (int64) (item.y * emu_scale);
-                        int64 ew = (int64) double.max (914400.0, item.width * emu_scale);
-                        int64 eh = (int64) double.max (457200.0, item.height * emu_scale);
+                        int64 ew = (int64) double.max (12700.0, item.width * emu_scale);
+                        int64 eh = (int64) double.max (12700.0, item.height * emu_scale);
+                        int64 rot_val = (int64) Math.round (item.rotation_deg * 60000.0);
+                        string xfrm_open = (rot_val != 0) ? "<a:xfrm rot=\"%lld\">".printf (rot_val) : "<a:xfrm>";
 
                         if (item.item_type == CanvasItemType.TEXT) {
                             string[] lines = item.text.split ("\n");
                             var paras = new StringBuilder ();
                             string algn = pptx_align (item.justification);
+                            string anchor = (item.vertical_align == 1) ? "ctr" : ((item.vertical_align == 2) ? "b" : "t");
                             string fhex = hex6 (item.color, "1E1F24");
                             string fstyle = item.font_style.down ();
                             string bold_attr = fstyle.contains ("bold") ? " b=\"1\"" : "";
@@ -1798,14 +1837,22 @@ namespace Belfalas.Services {
                                 paras.append_printf ("<a:p><a:pPr algn=\"%s\"/><a:r><a:rPr sz=\"%d\"%s%s><a:solidFill><a:srgbClr val=\"%s\"/></a:solidFill><a:latin typeface=\"%s\"/></a:rPr><a:t></a:t></a:r></a:p>",
                                     algn, item.font_size * 100, bold_attr, italic_attr, fhex, esc_font);
                             }
-                            sxml.append_printf ("<p:sp><p:nvSpPr><p:cNvPr id=\"%d\" name=\"Text%d\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"%lld\" y=\"%lld\"/><a:ext cx=\"%lld\" cy=\"%lld\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>%s</p:txBody></p:sp>\n",
-                                sp_id, sp_id, ex, ey, ew, eh, paras.str);
+                            sxml.append_printf ("<p:sp><p:nvSpPr><p:cNvPr id=\"%d\" name=\"Text%d\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr>%s<a:off x=\"%lld\" y=\"%lld\"/><a:ext cx=\"%lld\" cy=\"%lld\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr wrap=\"square\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"%s\"/><a:lstStyle/>%s</p:txBody></p:sp>\n",
+                                sp_id, sp_id, xfrm_open, ex, ey, ew, eh, anchor, paras.str);
                             sp_id++;
                         } else if (item.item_type == CanvasItemType.SHAPE) {
                             string prst = pptx_prst_for_shape (item);
                             string fill_hex = hex6 (item.background_color, "3584E4");
-                            sxml.append_printf ("<p:sp><p:nvSpPr><p:cNvPr id=\"%d\" name=\"Shape%d\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"%lld\" y=\"%lld\"/><a:ext cx=\"%lld\" cy=\"%lld\"/></a:xfrm><a:prstGeom prst=\"%s\"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val=\"%s\"/></a:solidFill></p:spPr></p:sp>\n",
-                                sp_id, sp_id, ex, ey, ew, eh, prst, fill_hex);
+                            string ln_xml = "";
+                            if (item.stroke_width > 0.0 && item.stroke_color.strip () != "") {
+                                int64 ln_w = (int64) Math.round (item.stroke_width * 12700.0);
+                                ln_xml = "<a:ln w=\"%lld\"><a:solidFill><a:srgbClr val=\"%s\"/></a:solidFill></a:ln>".printf (
+                                    ln_w, hex6 (item.stroke_color, "1E1F24")
+                                );
+                            }
+                            string fill_xml = (prst == "line") ? "<a:noFill/>" : "<a:solidFill><a:srgbClr val=\"%s\"/></a:solidFill>".printf (fill_hex);
+                            sxml.append_printf ("<p:sp><p:nvSpPr><p:cNvPr id=\"%d\" name=\"Shape%d\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>%s<a:off x=\"%lld\" y=\"%lld\"/><a:ext cx=\"%lld\" cy=\"%lld\"/></a:xfrm><a:prstGeom prst=\"%s\"><a:avLst/></a:prstGeom>%s%s</p:spPr></p:sp>\n",
+                                sp_id, sp_id, xfrm_open, ex, ey, ew, eh, prst, fill_xml, ln_xml);
                             sp_id++;
                         } else if (item.item_type == CanvasItemType.IMAGE) {
                             var asset = pres.assets.get_by_id (item.asset_id);
@@ -1999,6 +2046,61 @@ namespace Belfalas.Services {
 
         // ==================== LEGACY .PPT (NATIVE OLE2 + OPTIONAL LIBREOFFICE) ====================
 
+        private static void run_soffice_with_timeout (
+            string soffice,
+            string workdir,
+            string convert_to,
+            string input_path,
+            int timeout_seconds = 30
+        ) throws GLib.Error {
+            string profile_dir = Path.build_filename (workdir, "lo-profile");
+            DirUtils.create_with_parents (profile_dir, 0700);
+            string profile_uri = GLib.Filename.to_uri (profile_dir);
+            string[] argv = {
+                soffice,
+                "--headless",
+                "-env:UserInstallation=" + profile_uri,
+                "--convert-to",
+                convert_to,
+                "--outdir",
+                workdir,
+                input_path
+            };
+            var proc = new GLib.Subprocess.newv (argv, GLib.SubprocessFlags.NONE);
+            var cancellable = new GLib.Cancellable ();
+            var done_mutex = GLib.Mutex ();
+            var done_cond = GLib.Cond ();
+            bool finished = false;
+
+            var watchdog = new GLib.Thread<void*> ("belfalas-soffice-watchdog", () => {
+                int64 end_time = GLib.get_monotonic_time () + ((int64) timeout_seconds) * 1000000;
+                done_mutex.lock ();
+                while (!finished) {
+                    if (!done_cond.wait_until (done_mutex, end_time)) {
+                        cancellable.cancel ();
+                        break;
+                    }
+                }
+                done_mutex.unlock ();
+                return null;
+            });
+
+            try {
+                proc.wait_check (cancellable);
+            } catch (GLib.Error e) {
+                if (cancellable.is_cancelled ()) {
+                    proc.force_exit ();
+                }
+                throw e;
+            } finally {
+                done_mutex.lock ();
+                finished = true;
+                done_cond.signal ();
+                done_mutex.unlock ();
+                watchdog.join ();
+            }
+        }
+
         public static Presentation import_ppt (GLib.File file) throws GLib.Error {
             string? soffice = Environment.find_program_in_path ("soffice");
             if (soffice == null || FileUtils.test ("/.flatpak-info", FileTest.EXISTS)) {
@@ -2006,12 +2108,11 @@ namespace Belfalas.Services {
             }
             string workdir = DirUtils.mkdtemp (Path.build_filename (Environment.get_tmp_dir (), "belfalas-ppt-XXXXXX"));
             try {
-                string? src_path = file.get_path ();
-                if (src_path == null) throw new OfficeInteropError.INVALID_ARCHIVE ("Cannot read .ppt path");
-                var proc = new GLib.Subprocess (GLib.SubprocessFlags.NONE, soffice, "--headless", "--convert-to", "pptx", "--outdir", workdir, src_path);
-                proc.wait_check ();
-                string stem = strip_ext (file.get_basename () ?? "deck");
-                var converted = GLib.File.new_for_path (Path.build_filename (workdir, stem + ".pptx"));
+                string input_path = Path.build_filename (workdir, "input.ppt");
+                var input_file = GLib.File.new_for_path (input_path);
+                file.copy (input_file, GLib.FileCopyFlags.OVERWRITE, null, null);
+                run_soffice_with_timeout (soffice, workdir, "pptx", input_path, 30);
+                var converted = GLib.File.new_for_path (Path.build_filename (workdir, "input.pptx"));
                 return import_pptx (converted);
             } catch (GLib.Error e) {
                 return import_ppt_ole2 (file);
@@ -2028,10 +2129,10 @@ namespace Belfalas.Services {
             }
             string workdir = DirUtils.mkdtemp (Path.build_filename (Environment.get_tmp_dir (), "belfalas-ppt-out-XXXXXX"));
             try {
-                var tmp_pptx = GLib.File.new_for_path (Path.build_filename (workdir, "deck.pptx"));
+                string tmp_pptx_path = Path.build_filename (workdir, "deck.pptx");
+                var tmp_pptx = GLib.File.new_for_path (tmp_pptx_path);
                 export_pptx (pres, tmp_pptx);
-                var proc = new GLib.Subprocess (GLib.SubprocessFlags.NONE, soffice, "--headless", "--convert-to", "ppt", "--outdir", workdir, tmp_pptx.get_path ());
-                proc.wait_check ();
+                run_soffice_with_timeout (soffice, workdir, "ppt", tmp_pptx_path, 30);
                 var out_ppt = GLib.File.new_for_path (Path.build_filename (workdir, "deck.ppt"));
                 out_ppt.copy (dest, GLib.FileCopyFlags.OVERWRITE, null, null);
             } catch (GLib.Error e) {
@@ -2822,6 +2923,14 @@ namespace Belfalas.Services {
         }
 
         private static string pptx_prst_for_shape (CanvasItemModel item) {
+            string kind = item.shape_kind.strip ().down ();
+            if (kind == "ellipse" || kind == "circle" || kind == "oval") return "ellipse";
+            if (kind == "triangle") return "triangle";
+            if (kind == "diamond") return "diamond";
+            if (kind == "arrow") return "rightArrow";
+            if (kind == "star") return "star5";
+            if (kind == "line") return "line";
+            if (kind == "pill" || kind == "roundrect") return "roundRect";
             if (item.border_radius > 0) {
                 double min_dim = double.min (item.width, item.height);
                 if (item.border_radius >= (int) (min_dim / 2.0) && Math.fabs (item.width - item.height) < 10.0) {

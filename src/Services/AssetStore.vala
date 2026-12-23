@@ -8,6 +8,7 @@ namespace Belfalas.Services {
         public string filename { get; set; }
         public string mime_type { get; set; }
         public GLib.Bytes data { get; set; }
+        public string sha256 { get; set; default = ""; }
 
         public AssetEntry (string id, string filename, string mime_type, GLib.Bytes data) {
             this.id = id;
@@ -21,6 +22,7 @@ namespace Belfalas.Services {
         private static GLib.Regex? filename_regex = null;
         private Gee.HashMap<string, AssetEntry> by_id = new Gee.HashMap<string, AssetEntry> ();
         private Gee.HashMap<string, AssetEntry> by_filename = new Gee.HashMap<string, AssetEntry> ();
+        private Gee.HashMap<string, AssetEntry> by_sha256 = new Gee.HashMap<string, AssetEntry> ();
 
         public static bool is_valid_filename (string? name) {
             if (name == null || name.length == 0) return false;
@@ -73,20 +75,16 @@ namespace Belfalas.Services {
          */
         public AssetEntry? add_asset_deduplicated (GLib.Bytes data, string extension = "png", string? mime_type = null) {
             string sha = GLib.Checksum.compute_for_bytes (GLib.ChecksumType.SHA256, data);
-            string ext = sanitize_extension (extension);
-
-            foreach (var existing in list_all ()) {
-                if (existing.data == null) continue;
-                string existing_sha = GLib.Checksum.compute_for_bytes (GLib.ChecksumType.SHA256, existing.data);
-                if (existing_sha == sha) {
-                    return existing;
-                }
+            var existing = by_sha256.get (sha);
+            if (existing != null) {
+                return existing;
             }
 
+            string ext = sanitize_extension (extension);
             string id = "asset_" + sha.substring (0, 12);
             string filename = "%s.%s".printf (id, ext);
             string mime = (mime_type != null && mime_type != "") ? mime_type : guess_mime_type (filename);
-            return add_with_id (id, filename, mime, data);
+            return insert_entry (id, filename, mime, data, sha);
         }
 
         public AssetEntry? add_bytes (GLib.Bytes data, string extension = "png", string? mime_type = null) {
@@ -97,14 +95,50 @@ namespace Belfalas.Services {
             return add_with_id (id, filename, mime, data);
         }
 
-        public AssetEntry? add_with_id (string id, string filename, string mime_type, GLib.Bytes data) {
+        private AssetEntry? insert_entry (
+            string id,
+            string filename,
+            string mime_type,
+            GLib.Bytes data,
+            string? known_sha256
+        ) {
             if (!is_valid_filename (filename)) {
                 return null;
             }
+            var old = by_id.get (id);
+            if (old != null) {
+                if (by_filename.get (old.filename) == old) {
+                    by_filename.unset (old.filename);
+                }
+                if (old.sha256 != "" && by_sha256.get (old.sha256) == old) {
+                    by_sha256.unset (old.sha256);
+                }
+            }
+
+            string sha = (known_sha256 != null && known_sha256 != "")
+                ? known_sha256
+                : GLib.Checksum.compute_for_bytes (GLib.ChecksumType.SHA256, data);
+
             var entry = new AssetEntry (id, filename, mime_type, data);
+            entry.sha256 = sha;
             by_id[id] = entry;
             by_filename[filename] = entry;
+            if (!by_sha256.has_key (sha)) {
+                by_sha256[sha] = entry;
+            }
+            if (old != null && old.sha256 != "" && old.sha256 != sha && !by_sha256.has_key (old.sha256)) {
+                foreach (var other in by_id.values) {
+                    if (other.sha256 == old.sha256) {
+                        by_sha256[other.sha256] = other;
+                        break;
+                    }
+                }
+            }
             return entry;
+        }
+
+        public AssetEntry? add_with_id (string id, string filename, string mime_type, GLib.Bytes data) {
+            return insert_entry (id, filename, mime_type, data, null);
         }
 
         public AssetEntry? get_by_id (string? id) {
@@ -121,7 +155,18 @@ namespace Belfalas.Services {
             var entry = by_id.get (id);
             if (entry == null) return false;
             by_id.unset (id);
-            by_filename.unset (entry.filename);
+            if (by_filename.get (entry.filename) == entry) {
+                by_filename.unset (entry.filename);
+            }
+            if (entry.sha256 != "" && by_sha256.get (entry.sha256) == entry) {
+                by_sha256.unset (entry.sha256);
+                foreach (var other in by_id.values) {
+                    if (other.sha256 == entry.sha256) {
+                        by_sha256[other.sha256] = other;
+                        break;
+                    }
+                }
+            }
             return true;
         }
 
@@ -132,6 +177,7 @@ namespace Belfalas.Services {
         public void clear () {
             by_id.clear ();
             by_filename.clear ();
+            by_sha256.clear ();
         }
     }
 }

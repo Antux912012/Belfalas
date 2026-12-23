@@ -78,6 +78,33 @@ int main (string[] args) {
         assert (gem_req.contains ("\"systemInstruction\""));
         assert (gem_req.contains ("\"contents\""));
 
+        assert (!ElrondAiService.is_local_url ("http://localhost.evil.com/v1"));
+        assert (!ElrondAiService.is_local_url ("http://127.0.0.1.evil.com/v1"));
+        assert (!ElrondAiService.is_local_url ("http://user@localhost/v1"));
+        assert (ElrondAiService.is_local_url ("http://localhost:11434/v1"));
+        assert (ElrondAiService.is_local_url ("http://127.0.0.1:8080/v1"));
+        assert (ElrondAiService.is_local_url ("http://[::1]:8080/v1"));
+
+        var history = new Gee.ArrayList<ElrondChatTurn> ();
+        history.add (new ElrondChatTurn ("user", "First question"));
+        history.add (new ElrondChatTurn ("assistant", "First answer"));
+
+        string oai_hist = ElrondAiService.build_openai_payload ("gpt-4o", 0.3, "sys", "Follow up", history);
+        assert (oai_hist.contains ("\"First question\""));
+        assert (oai_hist.contains ("\"First answer\""));
+        assert (oai_hist.contains ("\"Follow up\""));
+
+        string ant_hist = ElrondAiService.build_anthropic_payload ("claude-3-5-sonnet-20241022", 0.3, "sys", "Follow up", history);
+        assert (ant_hist.contains ("\"First question\""));
+        assert (ant_hist.contains ("\"First answer\""));
+        assert (ant_hist.contains ("\"Follow up\""));
+
+        string gem_hist = ElrondAiService.build_gemini_payload (0.3, "sys", "Follow up", history);
+        assert (gem_hist.contains ("\"First question\""));
+        assert (gem_hist.contains ("\"model\""));
+        assert (gem_hist.contains ("\"First answer\""));
+        assert (gem_hist.contains ("\"Follow up\""));
+
         try {
             string oai_txt = ElrondAiService.parse_openai_response ("{\"choices\":[{\"message\":{\"content\":\"Hello OpenAI\"}}]}");
             assert (oai_txt == "Hello OpenAI");
