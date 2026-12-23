@@ -29,6 +29,11 @@
     <mediatype>application/x-spiceup</mediatype>
   </provides>
   <releases>
+    <release version="1.2.1" date="2026-12-23">
+      <description>
+        <p>Deep code review fixes, PowerPoint/ODP parity, Beamer helpers, and Snapcraft cleanup.</p>
+      </description>
+    </release>
     <release version="1.2.0" date="2026-12-05">
       <description>
         <p>Major scientific and Keynote-parity release: Slide Masters and Custom Layouts, native GTK4/GSK Vulkan/OpenGL rendering pipeline with SlideTextureCache, 60/120Hz Magic Move and 3D Cube Rotate transitions, multi-select marquee, alignment grid, rotation/grouping/locking/z-order, fading laser trail and live ink annotations, offline math and Mermaid diagrams, Canvas tables/charts/equations, Beamer BibTeX/Biber and handout mode, MarkupParser PPTX/ODP interop, multi-up PDF handouts, PNG/SVG/HTML5 exports, Command Palette (Ctrl+K), docked Elrond AI panel (Ctrl+Shift+E), Slide Sorter, Find &amp; Replace, and updated lighthouse icon.</p>
