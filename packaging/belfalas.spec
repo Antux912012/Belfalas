@@ -1,5 +1,5 @@
 Name:           belfalas
-Version:        1.2.0
+Version:        1.2.1
 Release:        1%{?dist}
 Summary:        Modern GTK4 and Libadwaita presentation studio
 
@@ -82,5 +82,8 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.Antux912012
 %{_datadir}/belfalas/
 
 %changelog
+* Wed Dec 23 2026 Antonio De Gaetano <antux912012@users.noreply.github.com> - 1.2.1-1
+- Deep code review fixes, PowerPoint/ODP parity, Beamer helpers, and Snapcraft cleanup
+
 * Sat Dec 05 2026 Antonio De Gaetano <antux912012@users.noreply.github.com> - 1.2.0-1
 - Belfalas 1.2.0: Slide Masters, GSK pipeline, Magic Move & Cube Rotate, BibTeX/handouts, Command Palette, docked Elrond AI, Slide Sorter, and updated icon

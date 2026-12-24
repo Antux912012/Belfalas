@@ -1,3 +1,9 @@
+belfalas (1.2.1) unstable; urgency=medium
+
+  * Deep code review fixes, PowerPoint/ODP parity, Beamer helpers, and Snapcraft cleanup.
+
+ -- Antonio De Gaetano <antux912012@users.noreply.github.com>  Wed, 23 Dec 2026 17:16:00 +0200
+
 belfalas (1.2.0) unstable; urgency=medium
 
   * Slide Masters, Custom Layouts, and BibTeX/DOI citation manager.
