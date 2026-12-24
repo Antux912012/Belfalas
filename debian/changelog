@@ -1,3 +1,9 @@
+belfalas (1.2.2) unstable; urgency=medium
+
+  * GNOME 51 / Python 3.14 runtime migration and version harmonization.
+
+ -- Antonio De Gaetano <antux912012@users.noreply.github.com>  Thu, 24 Dec 2026 23:24:00 +0200
+
 belfalas (1.2.1) unstable; urgency=medium
 
   * Deep code review fixes, PowerPoint/ODP parity, Beamer helpers, and Snapcraft cleanup.

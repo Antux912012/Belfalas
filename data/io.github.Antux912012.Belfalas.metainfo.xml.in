@@ -29,6 +29,11 @@
     <mediatype>application/x-spiceup</mediatype>
   </provides>
   <releases>
+    <release version="1.2.2" date="2026-12-24">
+      <description>
+        <p>GNOME 51 / Python 3.14 runtime migration and version harmonization.</p>
+      </description>
+    </release>
     <release version="1.2.1" date="2026-12-23">
       <description>
         <p>Deep code review fixes, PowerPoint/ODP parity, Beamer helpers, and Snapcraft cleanup.</p>
