@@ -1,5 +1,11 @@
 # Belfalas
 
+<!-- gnome51-latest-release -->
+> **Latest Release (`v1.2.2` — GNOME 51 / Python 3.14):** Migrated to `org.gnome.Platform//51` with harmonized version metadata, updated Flatpak/Snapcraft packaging, and AppStream release notes.  
+> [GitHub Release](https) · [Snapcraft](//github.com/Antux912012/Belfalas/releases/tag/v1.2.1-gnome51:https://snapcraft.io/belfalas)
+<!-- /gnome51-latest-release -->
+
+
 <p align="center">
   <img src="data/icons/io.github.Antux912012.Belfalas.svg" width="128" height="128" alt="Belfalas icon"/>
 </p>
