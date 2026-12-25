@@ -1,5 +1,5 @@
 Name:           belfalas
-Version:        1.2.2
+Version:        1.2.3
 Release:        1%{?dist}
 Summary:        Modern GTK4 and Libadwaita presentation studio
 
@@ -82,6 +82,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.Antux912012
 %{_datadir}/belfalas/
 
 %changelog
+* Fri Dec 25 2026 Antonio De Gaetano <antux912012@users.noreply.github.com> - 1.2.3-1
+- Add WEBKIT_DISABLE_DMABUF_RENDERER=1 guard for Snap and refresh packages
+
 * Thu Dec 24 2026 Antonio De Gaetano <antux912012@users.noreply.github.com> - 1.2.2-1
 - GNOME 51 / Python 3.14 runtime migration and version harmonization
 

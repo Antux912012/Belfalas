@@ -526,6 +526,9 @@ namespace Belfalas {
 
             if (!GLib.FileUtils.test ("/.flatpak-info", GLib.FileTest.EXISTS)) {
                 GLib.Environment.set_variable ("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1", false);
+                if (GLib.Environment.get_variable ("SNAP") != null) {
+                    GLib.Environment.set_variable ("WEBKIT_DISABLE_DMABUF_RENDERER", "1", false);
+                }
             }
             bool is_headless_test = false;
             foreach (string arg in args) {
