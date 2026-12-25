@@ -1,0 +1,67 @@
+name: Release Flatpak (x86_64)
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach Flatpak assets to"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-flatpak:
+    name: Build Flatpak (x86_64)
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
+      options: --privileged
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Configure container user environment
+        run: |
+          cat <<EOF> /etc/passwd
+          root:x:0:0:root:/root:/bin/bash
+          EOF
+          cat <<EOF> /etc/group
+          root:x:0:
+          EOF
+          git config --global --add safe.directory "*" || true
+
+      - name: Add Flathub remote
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+
+      - name: Build Flatpak & export bundle + extra-data tarball
+        run: |
+          flatpak-builder build-dir \
+            --user \
+            --install-deps-from=flathub \
+            --disable-rofiles-fuse \
+            --disable-updates \
+            --force-clean \
+            --default-branch=stable \
+            --repo=repo \
+            io.github.Antux912012.Belfalas.yml
+          flatpak build-bundle repo "io.github.Antux912012.Belfalas-x86_64.flatpak" io.github.Antux912012.Belfalas stable
+          tar --no-same-owner --numeric-owner --owner=0 --group=0 \
+            -C build-dir/files -czf "io.github.Antux912012.Belfalas-flatpak-x86_64.tar.gz" bin lib share
+          sha256sum "io.github.Antux912012.Belfalas-flatpak-x86_64.tar.gz" "io.github.Antux912012.Belfalas-x86_64.flatpak"
+
+      - name: Upload assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          gh release upload "${TAG}" --clobber \
+            "io.github.Antux912012.Belfalas-x86_64.flatpak" \
+            "io.github.Antux912012.Belfalas-flatpak-x86_64.tar.gz"
